@@ -1,30 +1,41 @@
 package com.toffsoft.npccraft.npc;
 
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundEntityPositionSyncPacket;
 import net.minecraft.network.protocol.game.ClientboundMoveEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundRotateHeadPacket;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
  * Handles optional random roaming within a configured 3D block cube for server-side NPCs.
  *
  * When no roam area is set on an NPC, it stands still. When enabled, the NPC periodically
  * picks a walkable block inside its bounding cube, strolls smoothly toward it (handling
- * 1-block elevation changes and avoiding walls/cliffs), and pauses briefly before picking
- * the next point.
+ * slabs, stairs, 1-block elevation changes, and automatically opening/closing wooden doors
+ * and fence gates), and pauses briefly before picking the next point.
  */
 public final class NpcRoamController {
     private static final String KEY_ROAM_ENABLED = "roam_enabled";
@@ -38,14 +49,20 @@ public final class NpcRoamController {
     private static final double WALK_SPEED = 0.11; // Blocks per tick (~2.2 blocks/sec relaxed walk)
     private static final double ARRIVE_DIST_SQR = 0.04; // Within 0.2 blocks
     private static final double VIEW_RANGE_SQR = 64.0 * 64.0;
+    private static final double MAX_STEP_UP = 1.05;
+    private static final double MAX_STEP_DOWN = 1.1;
     private static final int MIN_PAUSE_TICKS = 40;  // 2 seconds
     private static final int MAX_PAUSE_TICKS = 140; // 7 seconds
     private static final int MAX_TARGET_TICKS = 240; // 12 seconds timeout if stuck
+    private static final long DOOR_CLOSE_DELAY_TICKS = 40L; // 2 seconds
 
     private static final Random RANDOM = new Random();
     private static final Map<UUID, RoamState> STATES = new ConcurrentHashMap<>();
     private static final Map<UUID, BlockPos> PENDING_POS1 = new ConcurrentHashMap<>();
     private static final Map<UUID, BlockPos> PENDING_POS2 = new ConcurrentHashMap<>();
+    private static final Map<DoorKey, Long> PENDING_DOOR_CLOSES = new ConcurrentHashMap<>();
+
+    private record DoorKey(ResourceKey<Level> dimension, BlockPos pos) {}
 
     public record RoamBounds(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
         public boolean contains(int x, int y, int z) {
@@ -69,6 +86,7 @@ public final class NpcRoamController {
         STATES.clear();
         PENDING_POS1.clear();
         PENDING_POS2.clear();
+        PENDING_DOOR_CLOSES.clear();
     }
 
     public static void removeState(UUID anchorUuid) {
@@ -152,6 +170,8 @@ public final class NpcRoamController {
     }
 
     public static void tickLevel(ServerLevel level) {
+        tickPendingDoorCloses(level);
+
         if (level.players().isEmpty()) {
             return;
         }
@@ -215,26 +235,22 @@ public final class NpcRoamController {
         int curBlockY = Mth.floor(curY);
         int nextBlockZ = Mth.floor(nextZ);
 
-        // Determine valid Y at next position (same level, step up 1, or step down 1)
-        int targetY;
-        if (isWalkableAt(level, nextBlockX, curBlockY, nextBlockZ)
-            && bounds.contains(nextBlockX, curBlockY, nextBlockZ)) {
-            targetY = curBlockY;
-        } else if (isWalkableAt(level, nextBlockX, curBlockY + 1, nextBlockZ)
-            && bounds.contains(nextBlockX, curBlockY + 1, nextBlockZ)) {
-            targetY = curBlockY + 1;
-        } else if (isWalkableAt(level, nextBlockX, curBlockY - 1, nextBlockZ)
-            && bounds.contains(nextBlockX, curBlockY - 1, nextBlockZ)) {
-            targetY = curBlockY - 1;
-        } else {
+        // Find the best valid surface Y near current Y (supports slabs, stairs, and 1-block steps)
+        OptionalDouble nextSurfaceY = findBestStepSurfaceY(level, bounds, nextBlockX, curBlockY, nextBlockZ, curY);
+        if (nextSurfaceY.isEmpty()) {
             // Obstacle or boundary hit — stop and pick a new destination after a short pause
             finishMove(level, anchor, state);
             return;
         }
 
-        double nextY = targetY;
+        double nextY = nextSurfaceY.getAsDouble();
         double stepY = nextY - curY;
         float yaw = (float) (Math.atan2(-dx, dz) * (180.0 / Math.PI));
+
+        // Open any wooden door or fence gate we are stepping into
+        int nextFeetY = Mth.floor(nextY);
+        openDoorOrGateIfNeeded(level, anchor, new BlockPos(nextBlockX, nextFeetY, nextBlockZ));
+        openDoorOrGateIfNeeded(level, anchor, new BlockPos(nextBlockX, nextFeetY + 1, nextBlockZ));
 
         // Update anchor position & persisted yaw
         anchor.setPos(nextX, nextY, nextZ);
@@ -268,6 +284,43 @@ public final class NpcRoamController {
         }
     }
 
+    private static OptionalDouble findBestStepSurfaceY(
+        ServerLevel level,
+        RoamBounds bounds,
+        int x,
+        int baseY,
+        int z,
+        double curY
+    ) {
+        double bestY = Double.NaN;
+        double bestDiff = Double.MAX_VALUE;
+
+        // Check baseY, baseY + 1, and baseY - 1 for slabs, stairs, or full blocks
+        int[] offsets = { 0, 1, -1 };
+        for (int dy : offsets) {
+            int checkY = baseY + dy;
+            if (!bounds.contains(x, checkY, z)) {
+                continue;
+            }
+            OptionalDouble surfaceOpt = getSurfaceY(level, x, checkY, z);
+            if (surfaceOpt.isEmpty()) {
+                continue;
+            }
+            double surfaceY = surfaceOpt.getAsDouble();
+            double deltaY = surfaceY - curY;
+            if (deltaY > MAX_STEP_UP || deltaY < -MAX_STEP_DOWN) {
+                continue;
+            }
+            double absDiff = Math.abs(deltaY);
+            if (absDiff < bestDiff) {
+                bestDiff = absDiff;
+                bestY = surfaceY;
+            }
+        }
+
+        return Double.isNaN(bestY) ? OptionalDouble.empty() : OptionalDouble.of(bestY);
+    }
+
     private static void finishMove(ServerLevel level, Entity anchor, RoamState state) {
         state.targetPos = null;
         state.moveTicks = 0;
@@ -298,30 +351,147 @@ public final class NpcRoamController {
 
             // Scan from top to bottom inside the cube for a walkable surface
             for (int y = bounds.maxY; y >= bounds.minY; y--) {
-                if (isWalkableAt(level, x, y, z)) {
-                    return new Vec3(x + 0.5, y, z + 0.5);
+                OptionalDouble surfaceY = getSurfaceY(level, x, y, z);
+                if (surfaceY.isPresent()) {
+                    return new Vec3(x + 0.5, surfaceY.getAsDouble(), z + 0.5);
                 }
             }
         }
         return null;
     }
 
-    private static boolean isWalkableAt(ServerLevel level, int x, int y, int z) {
+    /**
+     * Returns the exact Y height an NPC can stand on at (x, y, z), supporting full blocks,
+     * bottom slabs, stairs, carpets, and traversable wooden doors / fence gates.
+     */
+    private static OptionalDouble getSurfaceY(ServerLevel level, int x, int y, int z) {
         BlockPos feetPos = new BlockPos(x, y, z);
         if (!level.isLoaded(feetPos)) {
+            return OptionalDouble.empty();
+        }
+
+        BlockPos headPos = feetPos.above();
+        BlockState feet = level.getBlockState(feetPos);
+
+        // Case 1: feet block itself is a low solid surface (e.g., bottom slab, carpet, snow layer)
+        if (!(feet.getBlock() instanceof DoorBlock) && !(feet.getBlock() instanceof FenceGateBlock)
+            && feet.getFluidState().isEmpty()) {
+            VoxelShape feetShape = feet.getCollisionShape(level, feetPos);
+            if (!feetShape.isEmpty()) {
+                double topOffset = feetShape.max(Direction.Axis.Y);
+                if (topOffset > 0.0 && topOffset <= 0.55) {
+                    if (isPassableOrOpenable(level, headPos) && isPassableOrOpenable(level, headPos.above())) {
+                        return OptionalDouble.of(y + topOffset);
+                    }
+                }
+                return OptionalDouble.empty();
+            }
+        }
+
+        // Case 2: feet and head are passable (or openable wooden door/gate), standing on block below
+        if (!isPassableOrOpenable(level, feetPos) || !isPassableOrOpenable(level, headPos)) {
+            return OptionalDouble.empty();
+        }
+
+        BlockPos belowPos = feetPos.below();
+        BlockState below = level.getBlockState(belowPos);
+        if (!below.getFluidState().isEmpty()
+            || below.getBlock() instanceof DoorBlock
+            || below.getBlock() instanceof FenceGateBlock) {
+            return OptionalDouble.empty();
+        }
+
+        VoxelShape belowShape = below.getCollisionShape(level, belowPos);
+        if (belowShape.isEmpty()) {
+            return OptionalDouble.empty();
+        }
+
+        double belowTop = belowShape.max(Direction.Axis.Y);
+        if (belowTop <= 0.0) {
+            return OptionalDouble.empty();
+        }
+        return OptionalDouble.of(belowPos.getY() + belowTop);
+    }
+
+    private static boolean isPassableOrOpenable(ServerLevel level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        if (!state.getFluidState().isEmpty()) {
             return false;
         }
-        BlockPos belowPos = feetPos.below();
-        BlockPos headPos = feetPos.above();
+        if (state.getBlock() instanceof DoorBlock door) {
+            return door.isOpen(state) || door.type().canOpenByHand();
+        }
+        if (state.getBlock() instanceof FenceGateBlock) {
+            return true;
+        }
+        return state.getCollisionShape(level, pos).isEmpty();
+    }
 
-        BlockState below = level.getBlockState(belowPos);
-        BlockState feet = level.getBlockState(feetPos);
-        BlockState head = level.getBlockState(headPos);
+    private static void openDoorOrGateIfNeeded(ServerLevel level, Entity anchor, BlockPos pos) {
+        if (!level.isLoaded(pos)) {
+            return;
+        }
+        BlockState state = level.getBlockState(pos);
+        if (state.getBlock() instanceof DoorBlock door) {
+            if (door.type().canOpenByHand() && !door.isOpen(state)) {
+                door.setOpen(anchor, level, state, pos, true);
+                PENDING_DOOR_CLOSES.put(
+                    new DoorKey(level.dimension(), pos.immutable()),
+                    level.getGameTime() + DOOR_CLOSE_DELAY_TICKS
+                );
+            }
+        } else if (state.getBlock() instanceof FenceGateBlock) {
+            if (!state.getValue(FenceGateBlock.OPEN)) {
+                level.setBlock(pos, state.setValue(FenceGateBlock.OPEN, true), 10);
+                level.playSound(null, pos, SoundEvents.FENCE_GATE_OPEN, SoundSource.BLOCKS, 1.0F, 1.0F);
+                PENDING_DOOR_CLOSES.put(
+                    new DoorKey(level.dimension(), pos.immutable()),
+                    level.getGameTime() + DOOR_CLOSE_DELAY_TICKS
+                );
+            }
+        }
+    }
 
-        boolean solidFloor = !below.getCollisionShape(level, belowPos).isEmpty() && below.getFluidState().isEmpty();
-        boolean clearFeet = feet.getCollisionShape(level, feetPos).isEmpty() && feet.getFluidState().isEmpty();
-        boolean clearHead = head.getCollisionShape(level, headPos).isEmpty() && head.getFluidState().isEmpty();
+    private static void tickPendingDoorCloses(ServerLevel level) {
+        if (PENDING_DOOR_CLOSES.isEmpty()) {
+            return;
+        }
+        long now = level.getGameTime();
+        ResourceKey<Level> dim = level.dimension();
 
-        return solidFloor && clearFeet && clearHead;
+        Iterator<Map.Entry<DoorKey, Long>> it = PENDING_DOOR_CLOSES.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<DoorKey, Long> entry = it.next();
+            DoorKey key = entry.getKey();
+            if (!key.dimension().equals(dim) || now < entry.getValue()) {
+                continue;
+            }
+
+            BlockPos pos = key.pos();
+            if (!level.isLoaded(pos)) {
+                it.remove();
+                continue;
+            }
+
+            // Delay closing if any player or NPC is still standing inside the doorway
+            AABB doorwayBox = new AABB(pos).inflate(0.4, 0.5, 0.4);
+            if (!level.getEntities((Entity) null, doorwayBox, e -> e instanceof ServerPlayer || NpcManager.isNpc(e)).isEmpty()) {
+                entry.setValue(now + 20L);
+                continue;
+            }
+
+            BlockState state = level.getBlockState(pos);
+            if (state.getBlock() instanceof DoorBlock door) {
+                if (door.type().canOpenByHand() && door.isOpen(state)) {
+                    door.setOpen(null, level, state, pos, false);
+                }
+            } else if (state.getBlock() instanceof FenceGateBlock) {
+                if (state.getValue(FenceGateBlock.OPEN)) {
+                    level.setBlock(pos, state.setValue(FenceGateBlock.OPEN, false), 10);
+                    level.playSound(null, pos, SoundEvents.FENCE_GATE_CLOSE, SoundSource.BLOCKS, 1.0F, 1.0F);
+                }
+            }
+            it.remove();
+        }
     }
 }
