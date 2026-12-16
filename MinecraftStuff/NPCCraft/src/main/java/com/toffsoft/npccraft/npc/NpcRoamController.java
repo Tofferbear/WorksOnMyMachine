@@ -44,6 +44,8 @@ public final class NpcRoamController {
 
     private static final Random RANDOM = new Random();
     private static final Map<UUID, RoamState> STATES = new ConcurrentHashMap<>();
+    private static final Map<UUID, BlockPos> PENDING_POS1 = new ConcurrentHashMap<>();
+    private static final Map<UUID, BlockPos> PENDING_POS2 = new ConcurrentHashMap<>();
 
     public record RoamBounds(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
         public boolean contains(int x, int y, int z) {
@@ -65,10 +67,42 @@ public final class NpcRoamController {
 
     public static void clearState() {
         STATES.clear();
+        PENDING_POS1.clear();
+        PENDING_POS2.clear();
     }
 
     public static void removeState(UUID anchorUuid) {
         STATES.remove(anchorUuid);
+        PENDING_POS1.remove(anchorUuid);
+        PENDING_POS2.remove(anchorUuid);
+    }
+
+    /**
+     * Records corner 1 for an NPC's roam cube. If corner 2 is already set,
+     * activates the roam cube immediately and returns the resulting bounds.
+     */
+    public static Optional<RoamBounds> setCorner1(Entity anchor, BlockPos pos) {
+        PENDING_POS1.put(anchor.getUUID(), pos.immutable());
+        BlockPos pos2 = PENDING_POS2.get(anchor.getUUID());
+        if (pos2 != null) {
+            setRoamArea(anchor, pos, pos2);
+            return getRoamBounds(anchor);
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Records corner 2 for an NPC's roam cube. If corner 1 is already set,
+     * activates the roam cube immediately and returns the resulting bounds.
+     */
+    public static Optional<RoamBounds> setCorner2(Entity anchor, BlockPos pos) {
+        PENDING_POS2.put(anchor.getUUID(), pos.immutable());
+        BlockPos pos1 = PENDING_POS1.get(anchor.getUUID());
+        if (pos1 != null) {
+            setRoamArea(anchor, pos1, pos);
+            return getRoamBounds(anchor);
+        }
+        return Optional.empty();
     }
 
     public static void setRoamArea(Entity anchor, BlockPos corner1, BlockPos corner2) {

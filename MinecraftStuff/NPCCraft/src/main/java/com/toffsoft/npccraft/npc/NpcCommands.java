@@ -110,6 +110,12 @@ public final class NpcCommands {
                 )
                 .then(Commands.literal("roam")
                     .then(Commands.argument("npc", StringArgumentType.string())
+                        .then(Commands.literal("pos1")
+                            .executes(ctx -> executeRoamCorner(ctx, 1))
+                        )
+                        .then(Commands.literal("pos2")
+                            .executes(ctx -> executeRoamCorner(ctx, 2))
+                        )
                         .then(Commands.literal("off")
                             .executes(this::executeRoamOff)
                         )
@@ -389,6 +395,46 @@ public final class NpcCommands {
             () -> Component.literal("Moved NPC '" + NpcManager.getNpcName(npc) + "' to your position."),
             true
         );
+        return 1;
+    }
+
+    private int executeRoamCorner(CommandContext<CommandSourceStack> ctx, int cornerIndex) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        String npcName = NpcManager.getNpcName(npc);
+        String npcId = NpcManager.getNpcId(npc);
+        BlockPos pos = BlockPos.containing(source.getPosition());
+
+        Optional<NpcRoamController.RoamBounds> activated = (cornerIndex == 1)
+            ? NpcRoamController.setCorner1(npc, pos)
+            : NpcRoamController.setCorner2(npc, pos);
+
+        if (activated.isPresent()) {
+            String boundsStr = activated.get().format();
+            source.sendSuccess(
+                () -> Component.literal("Set corner " + cornerIndex + " and activated roam area for '" + npcName + "': " + boundsStr)
+                    .withStyle(ChatFormatting.GREEN),
+                true
+            );
+        } else {
+            int other = (cornerIndex == 1) ? 2 : 1;
+            String posStr = String.format("[%d, %d, %d]", pos.getX(), pos.getY(), pos.getZ());
+            source.sendSuccess(
+                () -> Component.literal(
+                    "Set roam corner " + cornerIndex + " for '" + npcName + "' to " + posStr
+                        + ". Walk to the opposite corner and run /npc roam " + npcId + " pos" + other
+                ).withStyle(ChatFormatting.AQUA),
+                false
+            );
+        }
         return 1;
     }
 
