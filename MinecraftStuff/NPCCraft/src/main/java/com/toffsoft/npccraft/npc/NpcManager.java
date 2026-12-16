@@ -16,6 +16,8 @@ import java.util.function.Consumer;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundEntityPositionSyncPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
@@ -29,6 +31,8 @@ import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ParticleStatus;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -366,6 +370,13 @@ public final class NpcManager {
         }
 
         ServerPlayer fakePlayer = new ServerPlayer(level.getServer(), level, profile, FULL_SKIN_CLIENT_INFO);
+        // Attach a dummy connection so ClientboundPlayerInfoUpdatePacket can safely read latency()
+        fakePlayer.connection = new ServerGamePacketListenerImpl(
+            level.getServer(),
+            new Connection(PacketFlow.SERVERBOUND),
+            fakePlayer,
+            CommonListenerCookie.createInitial(profile, false)
+        );
         syncFakeTransformFromAnchor(fakePlayer, anchor);
         return fakePlayer;
     }
