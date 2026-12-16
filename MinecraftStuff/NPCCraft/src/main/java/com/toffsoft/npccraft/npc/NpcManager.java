@@ -1,32 +1,51 @@
 package com.toffsoft.npccraft.npc;
 
+import com.mojang.authlib.GameProfile;
+import com.mojang.authlib.properties.Property;
+import com.mojang.authlib.yggdrasil.ProfileResult;
 import com.mojang.logging.LogUtils;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Holder;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundEntityPositionSyncPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
+import net.minecraft.network.protocol.game.ClientboundRotateHeadPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ParticleStatus;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.npc.Villager;
-import net.minecraft.world.entity.npc.VillagerProfession;
+import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.Interaction;
+import net.minecraft.world.entity.player.ChatVisiblity;
 import net.minecraft.world.phys.Vec3;
 import org.slf4j.Logger;
 
 /**
- * Server-side manager for vanilla-backed NPCs.
+ * Server-side manager for player-model NPCs compatible with unmodded vanilla clients.
  *
- * Uses vanilla entities (currently Villager) with persistent NBT data and tags so
- * unmodded vanilla clients can connect, see, and interact with NPCs without requiring
- * any client-side mod installation.
+ * Each NPC is persisted in the world as an invisible vanilla {@link Interaction} entity
+ * (0.6 x 1.8 player-sized hitbox) holding the NPC's NBT metadata. Visual rendering is sent
+ * to tracking clients via standard vanilla player packets (EntityType.PLAYER + GameProfile
+ * textures), with the entry unlisted from the TAB player list.
  */
 public final class NpcManager {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -36,23 +55,49 @@ public final class NpcManager {
     private static final String KEY_ID = "id";
     private static final String KEY_NAME = "name";
     private static final String KEY_DIALOGUE = "dialogue";
+    private static final String KEY_YAW = "yaw";
+    private static final String KEY_PITCH = "pitch";
+    private static final String KEY_SKIN_NAME = "skin_name";
+    private static final String KEY_SKIN_VALUE = "skin_value";
+    private static final String KEY_SKIN_SIGNATURE = "skin_signature";
 
     private static final String DEFAULT_DIALOGUE = "Hello, traveler!";
 
+    // Enable all outer skin layers (cape, jacket, sleeves, pants, hat)
+    private static final ClientInformation FULL_SKIN_CLIENT_INFO = new ClientInformation(
+        "en_us",
+        8,
+        ChatVisiblity.FULL,
+        true,
+        0x7F,
+        HumanoidArm.RIGHT,
+        false,
+        false,
+        ParticleStatus.ALL
+    );
+
+    private static final Map<UUID, ServerPlayer> FAKE_PLAYERS = new ConcurrentHashMap<>();
+
     private NpcManager() {}
+
+    public static void clearCache() {
+        FAKE_PLAYERS.clear();
+    }
 
     public static boolean isNpc(@Nullable Entity entity) {
         return entity != null && entity.getTags().contains(NPC_ENTITY_TAG);
     }
 
+    public static boolean isPlayerNpc(@Nullable Entity entity) {
+        return entity instanceof Interaction && isNpc(entity);
+    }
+
     public static String getNpcId(Entity entity) {
-        CompoundTag data = getNpcTag(entity);
-        return data.getStringOr(KEY_ID, entity.getStringUUID());
+        return getNpcTag(entity).getStringOr(KEY_ID, entity.getStringUUID());
     }
 
     public static String getNpcName(Entity entity) {
-        CompoundTag data = getNpcTag(entity);
-        String stored = data.getStringOr(KEY_NAME, "");
+        String stored = getNpcTag(entity).getStringOr(KEY_NAME, "");
         if (!stored.isEmpty()) {
             return stored;
         }
@@ -62,8 +107,7 @@ public final class NpcManager {
     }
 
     public static String getDialogue(Entity entity) {
-        CompoundTag data = getNpcTag(entity);
-        return data.getStringOr(KEY_DIALOGUE, DEFAULT_DIALOGUE);
+        return getNpcTag(entity).getStringOr(KEY_DIALOGUE, DEFAULT_DIALOGUE);
     }
 
     public static void setDialogue(Entity entity, String dialogue) {
@@ -73,64 +117,151 @@ public final class NpcManager {
         persistent.put(NBT_ROOT, data);
     }
 
-    public static Optional<Villager> spawnNpc(
+    public static Optional<Interaction> spawnNpc(
         ServerLevel level,
         Vec3 pos,
         float yRot,
         float xRot,
         String displayName,
-        @Nullable String professionName
+        @Nullable String skinUsername
     ) {
-        Villager villager = EntityType.VILLAGER.create(level, EntitySpawnReason.COMMAND);
-        if (villager == null) {
-            LOGGER.warn("Failed to create vanilla Villager entity for NPC '{}' at {}", displayName, pos);
+        Interaction anchor = EntityType.INTERACTION.create(level, EntitySpawnReason.COMMAND);
+        if (anchor == null) {
+            LOGGER.warn("Failed to create Interaction anchor for NPC '{}' at {}", displayName, pos);
             return Optional.empty();
         }
 
-        villager.setPos(pos.x, pos.y, pos.z);
-        villager.setYRot(yRot);
-        villager.setXRot(xRot);
-        villager.setYHeadRot(yRot);
-        villager.setYBodyRot(yRot);
+        // Configure player-sized hitbox (0.6 x 1.8) and response=true via vanilla NBT load
+        CompoundTag anchorNbt = anchor.saveWithoutId(new CompoundTag());
+        anchorNbt.putFloat("width", 0.6F);
+        anchorNbt.putFloat("height", 1.8F);
+        anchorNbt.putBoolean("response", true);
+        anchor.load(anchorNbt);
 
-        villager.setCustomName(Component.literal(displayName));
-        villager.setCustomNameVisible(true);
-        villager.setInvulnerable(true);
-        villager.setSilent(true);
-        villager.setNoAi(true);
-        villager.setPersistenceRequired();
-
-        if (professionName != null && !professionName.isBlank()) {
-            ResourceLocation profLoc = professionName.contains(":")
-                ? ResourceLocation.tryParse(professionName)
-                : ResourceLocation.withDefaultNamespace(professionName.toLowerCase(Locale.ROOT));
-            if (profLoc != null) {
-                Optional<Holder.Reference<VillagerProfession>> profession =
-                    BuiltInRegistries.VILLAGER_PROFESSION.get(profLoc);
-                if (profession.isPresent()) {
-                    villager.setVillagerData(villager.getVillagerData().withProfession(profession.get()));
-                } else {
-                    LOGGER.warn("Unknown villager profession '{}' for NPC '{}'", professionName, displayName);
-                }
-            }
-        }
+        anchor.setPos(pos.x, pos.y, pos.z);
+        anchor.setYRot(yRot);
+        anchor.setXRot(xRot);
 
         String id = makeUniqueId(level, displayName);
-        villager.addTag(NPC_ENTITY_TAG);
+        anchor.addTag(NPC_ENTITY_TAG);
 
         CompoundTag data = new CompoundTag();
         data.putString(KEY_ID, id);
         data.putString(KEY_NAME, displayName);
         data.putString(KEY_DIALOGUE, DEFAULT_DIALOGUE);
-        villager.getPersistentData().put(NBT_ROOT, data);
+        data.putFloat(KEY_YAW, yRot);
+        data.putFloat(KEY_PITCH, xRot);
+        anchor.getPersistentData().put(NBT_ROOT, data);
 
-        if (!level.addFreshEntity(villager)) {
+        // Pre-create fake player before adding to level so StartTracking immediately finds it
+        getOrCreateFakePlayer(level, anchor);
+
+        if (!level.addFreshEntity(anchor)) {
+            FAKE_PLAYERS.remove(anchor.getUUID());
             LOGGER.warn("Failed to add NPC '{}' ({}) to level at {}", displayName, id, BlockPos.containing(pos));
             return Optional.empty();
         }
 
-        LOGGER.info("Spawned server-side NPC '{}' (id={}) at {}", displayName, id, pos);
-        return Optional.of(villager);
+        LOGGER.info("Spawned player-model NPC '{}' (id={}) at {}", displayName, id, pos);
+
+        if (skinUsername != null && !skinUsername.isBlank()) {
+            applySkinAsync(level, anchor, skinUsername, null);
+        }
+
+        return Optional.of(anchor);
+    }
+
+    public static void applySkinAsync(
+        ServerLevel level,
+        Entity anchor,
+        String skinUsername,
+        @Nullable Consumer<Boolean> onComplete
+    ) {
+        MinecraftServer server = level.getServer();
+        String trimmed = skinUsername.trim();
+
+        CompletableFuture.supplyAsync(() -> fetchSkinProperty(server, trimmed))
+            .whenComplete((optionalProp, throwable) -> server.execute(() -> {
+                if (throwable != null) {
+                    LOGGER.warn("Error fetching skin for '{}': {}", trimmed, throwable.getMessage());
+                    if (onComplete != null) {
+                        onComplete.accept(false);
+                    }
+                    return;
+                }
+                if (optionalProp.isEmpty() || anchor.isRemoved()) {
+                    if (onComplete != null) {
+                        onComplete.accept(false);
+                    }
+                    return;
+                }
+
+                Property textures = optionalProp.get();
+                CompoundTag persistent = anchor.getPersistentData();
+                CompoundTag data = persistent.getCompoundOrEmpty(NBT_ROOT);
+                data.putString(KEY_SKIN_NAME, trimmed);
+                data.putString(KEY_SKIN_VALUE, textures.value());
+                if (textures.hasSignature() && textures.signature() != null) {
+                    data.putString(KEY_SKIN_SIGNATURE, textures.signature());
+                } else {
+                    data.remove(KEY_SKIN_SIGNATURE);
+                }
+                persistent.put(NBT_ROOT, data);
+
+                refreshNpcVisuals(level, anchor);
+                if (onComplete != null) {
+                    onComplete.accept(true);
+                }
+            }));
+    }
+
+    public static void sendSpawnPackets(ServerPlayer viewer, Entity anchor) {
+        if (!isPlayerNpc(anchor) || !(anchor.level() instanceof ServerLevel level)) {
+            return;
+        }
+        ServerPlayer fakePlayer = getOrCreateFakePlayer(level, anchor);
+        syncFakeTransformFromAnchor(fakePlayer, anchor);
+
+        // 1. Add player profile (ADD_PLAYER only -> unlisted from TAB list!)
+        viewer.connection.send(
+            new ClientboundPlayerInfoUpdatePacket(ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER, fakePlayer)
+        );
+
+        // 2. Spawn the player entity visually
+        viewer.connection.send(new ClientboundAddEntityPacket(
+            fakePlayer.getId(),
+            fakePlayer.getUUID(),
+            fakePlayer.getX(),
+            fakePlayer.getY(),
+            fakePlayer.getZ(),
+            fakePlayer.getXRot(),
+            fakePlayer.getYRot(),
+            EntityType.PLAYER,
+            0,
+            Vec3.ZERO,
+            fakePlayer.getYHeadRot()
+        ));
+
+        // 3. Send entity metadata (enables outer skin layers: hat, jacket, sleeves, pants, cape)
+        List<SynchedEntityData.DataValue<?>> meta = fakePlayer.getEntityData().getNonDefaultValues();
+        if (meta != null && !meta.isEmpty()) {
+            viewer.connection.send(new ClientboundSetEntityDataPacket(fakePlayer.getId(), meta));
+        }
+
+        // 4. Send head rotation explicitly so head doesn't face south (0 deg)
+        byte headYaw = (byte) Mth.floor(fakePlayer.getYHeadRot() * 256.0F / 360.0F);
+        viewer.connection.send(new ClientboundRotateHeadPacket(fakePlayer, headYaw));
+    }
+
+    public static void sendDespawnPackets(ServerPlayer viewer, Entity anchor) {
+        if (!isPlayerNpc(anchor)) {
+            return;
+        }
+        ServerPlayer fakePlayer = FAKE_PLAYERS.get(anchor.getUUID());
+        if (fakePlayer != null) {
+            viewer.connection.send(new ClientboundRemoveEntitiesPacket(fakePlayer.getId()));
+        }
+        viewer.connection.send(new ClientboundPlayerInfoRemovePacket(List.of(anchor.getUUID())));
     }
 
     public static List<Entity> listNpcs(ServerLevel level) {
@@ -158,16 +289,129 @@ public final class NpcManager {
         return Optional.empty();
     }
 
-    public static void moveNpc(Entity entity, Vec3 pos, float yRot, float xRot) {
-        entity.setPos(pos.x, pos.y, pos.z);
-        entity.setYRot(yRot);
-        entity.setXRot(xRot);
-        entity.setYHeadRot(yRot);
-        entity.setYBodyRot(yRot);
+    public static void moveNpc(ServerLevel level, Entity anchor, Vec3 pos, float yRot, float xRot) {
+        anchor.setPos(pos.x, pos.y, pos.z);
+        anchor.setYRot(yRot);
+        anchor.setXRot(xRot);
+
+        CompoundTag persistent = anchor.getPersistentData();
+        CompoundTag data = persistent.getCompoundOrEmpty(NBT_ROOT);
+        data.putFloat(KEY_YAW, yRot);
+        data.putFloat(KEY_PITCH, xRot);
+        persistent.put(NBT_ROOT, data);
+
+        if (isPlayerNpc(anchor)) {
+            ServerPlayer fakePlayer = getOrCreateFakePlayer(level, anchor);
+            syncFakeTransformFromAnchor(fakePlayer, anchor);
+
+            ClientboundEntityPositionSyncPacket posPacket = ClientboundEntityPositionSyncPacket.of(fakePlayer);
+            byte headYaw = (byte) Mth.floor(yRot * 256.0F / 360.0F);
+            ClientboundRotateHeadPacket headPacket = new ClientboundRotateHeadPacket(fakePlayer, headYaw);
+
+            for (ServerPlayer viewer : level.players()) {
+                viewer.connection.send(posPacket);
+                viewer.connection.send(headPacket);
+            }
+        } else {
+            anchor.setYHeadRot(yRot);
+            anchor.setYBodyRot(yRot);
+        }
     }
 
-    public static void removeNpc(Entity entity) {
-        entity.discard();
+    public static void removeNpc(ServerLevel level, Entity anchor) {
+        if (isPlayerNpc(anchor)) {
+            for (ServerPlayer viewer : level.players()) {
+                sendDespawnPackets(viewer, anchor);
+            }
+            FAKE_PLAYERS.remove(anchor.getUUID());
+        }
+        anchor.discard();
+    }
+
+    private static void refreshNpcVisuals(ServerLevel level, Entity anchor) {
+        if (!isPlayerNpc(anchor)) {
+            return;
+        }
+        ServerPlayer oldFake = FAKE_PLAYERS.remove(anchor.getUUID());
+        for (ServerPlayer viewer : level.players()) {
+            if (oldFake != null) {
+                viewer.connection.send(new ClientboundRemoveEntitiesPacket(oldFake.getId()));
+            }
+            viewer.connection.send(new ClientboundPlayerInfoRemovePacket(List.of(anchor.getUUID())));
+        }
+
+        // Rebuild with updated profile/skin and re-send to players in the dimension
+        getOrCreateFakePlayer(level, anchor);
+        for (ServerPlayer viewer : level.players()) {
+            sendSpawnPackets(viewer, anchor);
+        }
+    }
+
+    private static ServerPlayer getOrCreateFakePlayer(ServerLevel level, Entity anchor) {
+        return FAKE_PLAYERS.computeIfAbsent(anchor.getUUID(), uuid -> buildFakePlayer(level, anchor));
+    }
+
+    private static ServerPlayer buildFakePlayer(ServerLevel level, Entity anchor) {
+        String displayName = clampProfileName(getNpcName(anchor));
+        GameProfile profile = new GameProfile(anchor.getUUID(), displayName);
+
+        CompoundTag data = getNpcTag(anchor);
+        String skinValue = data.getStringOr(KEY_SKIN_VALUE, "");
+        if (!skinValue.isEmpty()) {
+            String skinSignature = data.getStringOr(KEY_SKIN_SIGNATURE, "");
+            Property prop = skinSignature.isEmpty()
+                ? new Property("textures", skinValue)
+                : new Property("textures", skinValue, skinSignature);
+            profile.getProperties().put("textures", prop);
+        }
+
+        ServerPlayer fakePlayer = new ServerPlayer(level.getServer(), level, profile, FULL_SKIN_CLIENT_INFO);
+        syncFakeTransformFromAnchor(fakePlayer, anchor);
+        return fakePlayer;
+    }
+
+    private static void syncFakeTransformFromAnchor(ServerPlayer fakePlayer, Entity anchor) {
+        CompoundTag data = getNpcTag(anchor);
+        float yRot = data.getFloatOr(KEY_YAW, anchor.getYRot());
+        float xRot = data.getFloatOr(KEY_PITCH, anchor.getXRot());
+        fakePlayer.setPos(anchor.getX(), anchor.getY(), anchor.getZ());
+        fakePlayer.setYRot(yRot);
+        fakePlayer.setXRot(xRot);
+        fakePlayer.setYHeadRot(yRot);
+        fakePlayer.setYBodyRot(yRot);
+    }
+
+    private static Optional<Property> fetchSkinProperty(MinecraftServer server, String username) {
+        var profileCache = server.getProfileCache();
+        if (profileCache == null) {
+            return Optional.empty();
+        }
+        Optional<GameProfile> cached = profileCache.get(username);
+        if (cached.isEmpty()) {
+            LOGGER.warn("Could not resolve Minecraft username '{}' for NPC skin", username);
+            return Optional.empty();
+        }
+
+        ProfileResult result = server.getSessionService().fetchProfile(cached.get().getId(), true);
+        if (result == null) {
+            LOGGER.warn("Mojang session service returned no profile for '{}'", username);
+            return Optional.empty();
+        }
+
+        Property textures = server.getSessionService().getPackedTextures(result.profile());
+        if (textures == null) {
+            LOGGER.warn("No texture property found for Minecraft username '{}'", username);
+            return Optional.empty();
+        }
+        return Optional.of(textures);
+    }
+
+    private static String clampProfileName(String name) {
+        String trimmed = name.trim();
+        if (trimmed.isEmpty()) {
+            return "NPC";
+        }
+        return trimmed.length() > 16 ? trimmed.substring(0, 16) : trimmed;
     }
 
     private static CompoundTag getNpcTag(Entity entity) {

@@ -2,14 +2,31 @@ package com.toffsoft.npccraft.npc;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
+import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
 public final class NpcEvents {
+
+    @SubscribeEvent
+    public void onStartTracking(PlayerEvent.StartTracking event) {
+        if (event.getEntity() instanceof ServerPlayer viewer && NpcManager.isPlayerNpc(event.getTarget())) {
+            NpcManager.sendSpawnPackets(viewer, event.getTarget());
+        }
+    }
+
+    @SubscribeEvent
+    public void onStopTracking(PlayerEvent.StopTracking event) {
+        if (event.getEntity() instanceof ServerPlayer viewer && NpcManager.isPlayerNpc(event.getTarget())) {
+            NpcManager.sendDespawnPackets(viewer, event.getTarget());
+        }
+    }
 
     @SubscribeEvent
     public void onEntityInteract(PlayerInteractEvent.EntityInteract event) {
@@ -36,5 +53,10 @@ public final class NpcEvents {
             .withStyle(ChatFormatting.GOLD)
             .append(Component.literal(dialogue).withStyle(ChatFormatting.WHITE));
         player.displayClientMessage(message, false);
+    }
+
+    @SubscribeEvent
+    public void onServerStopping(ServerStoppingEvent event) {
+        NpcManager.clearCache();
     }
 }

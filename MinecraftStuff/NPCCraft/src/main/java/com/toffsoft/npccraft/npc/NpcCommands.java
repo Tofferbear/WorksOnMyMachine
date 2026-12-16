@@ -13,7 +13,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.entity.Interaction;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.RegisterCommandsEvent;
@@ -35,12 +35,19 @@ public final class NpcCommands {
                             StringArgumentType.getString(ctx, "name"),
                             null
                         ))
-                        .then(Commands.argument("profession", StringArgumentType.word())
+                        .then(Commands.argument("skin", StringArgumentType.word())
                             .executes(ctx -> executeSpawn(
                                 ctx,
                                 StringArgumentType.getString(ctx, "name"),
-                                StringArgumentType.getString(ctx, "profession")
+                                StringArgumentType.getString(ctx, "skin")
                             ))
+                        )
+                    )
+                )
+                .then(Commands.literal("skin")
+                    .then(Commands.argument("npc", StringArgumentType.string())
+                        .then(Commands.argument("username", StringArgumentType.word())
+                            .executes(this::executeSkin)
                         )
                     )
                 )
@@ -77,13 +84,13 @@ public final class NpcCommands {
         );
     }
 
-    private int executeSpawn(CommandContext<CommandSourceStack> ctx, String name, @Nullable String profession) {
+    private int executeSpawn(CommandContext<CommandSourceStack> ctx, String name, @Nullable String skinUsername) {
         CommandSourceStack source = ctx.getSource();
         ServerLevel level = source.getLevel();
         Vec3 pos = source.getPosition();
         Vec2 rot = source.getRotation();
 
-        Optional<Villager> spawned = NpcManager.spawnNpc(level, pos, rot.y, rot.x, name, profession);
+        Optional<Interaction> spawned = NpcManager.spawnNpc(level, pos, rot.y, rot.x, name, skinUsername);
         if (spawned.isEmpty()) {
             source.sendFailure(Component.literal("Failed to spawn NPC '" + name + "'."));
             return 0;
@@ -91,10 +98,46 @@ public final class NpcCommands {
 
         Entity npc = spawned.get();
         String id = NpcManager.getNpcId(npc);
+        String skinSuffix = skinUsername != null ? " (loading skin: " + skinUsername + ")" : "";
         source.sendSuccess(
-            () -> Component.literal("Spawned NPC '" + name + "' (id: " + id + ")").withStyle(ChatFormatting.GREEN),
+            () -> Component.literal("Spawned player NPC '" + name + "' (id: " + id + ")" + skinSuffix)
+                .withStyle(ChatFormatting.GREEN),
             true
         );
+        return 1;
+    }
+
+    private int executeSkin(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+        String username = StringArgumentType.getString(ctx, "username");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        String npcName = NpcManager.getNpcName(npc);
+        source.sendSuccess(
+            () -> Component.literal("Fetching skin '" + username + "' for NPC '" + npcName + "'..."),
+            false
+        );
+
+        NpcManager.applySkinAsync(source.getLevel(), npc, username, success -> {
+            if (success) {
+                source.sendSuccess(
+                    () -> Component.literal("Applied skin '" + username + "' to NPC '" + npcName + "'.")
+                        .withStyle(ChatFormatting.GREEN),
+                    true
+                );
+            } else {
+                source.sendFailure(
+                    Component.literal("Could not fetch skin for Minecraft username '" + username + "'.")
+                );
+            }
+        });
         return 1;
     }
 
@@ -157,7 +200,7 @@ public final class NpcCommands {
 
         Entity npc = found.get();
         Vec2 rot = source.getRotation();
-        NpcManager.moveNpc(npc, source.getPosition(), rot.y, rot.x);
+        NpcManager.moveNpc(source.getLevel(), npc, source.getPosition(), rot.y, rot.x);
         source.sendSuccess(
             () -> Component.literal("Moved NPC '" + NpcManager.getNpcName(npc) + "' to your position."),
             true
@@ -177,7 +220,7 @@ public final class NpcCommands {
 
         Entity npc = found.get();
         String name = NpcManager.getNpcName(npc);
-        NpcManager.removeNpc(npc);
+        NpcManager.removeNpc(source.getLevel(), npc);
         source.sendSuccess(
             () -> Component.literal("Removed NPC '" + name + "'.").withStyle(ChatFormatting.YELLOW),
             true
