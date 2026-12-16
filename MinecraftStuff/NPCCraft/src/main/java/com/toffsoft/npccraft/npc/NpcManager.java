@@ -4,6 +4,7 @@ import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.properties.Property;
 import com.mojang.authlib.yggdrasil.ProfileResult;
 import com.mojang.logging.LogUtils;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -265,7 +266,7 @@ public final class NpcManager {
         if (fakePlayer != null) {
             viewer.connection.send(new ClientboundRemoveEntitiesPacket(fakePlayer.getId()));
         }
-        viewer.connection.send(new ClientboundPlayerInfoRemovePacket(List.of(anchor.getUUID())));
+        viewer.connection.send(new ClientboundPlayerInfoRemovePacket(List.of(getVisualUuid(anchor))));
     }
 
     public static List<Entity> listNpcs(ServerLevel level) {
@@ -341,7 +342,7 @@ public final class NpcManager {
             if (oldFake != null) {
                 viewer.connection.send(new ClientboundRemoveEntitiesPacket(oldFake.getId()));
             }
-            viewer.connection.send(new ClientboundPlayerInfoRemovePacket(List.of(anchor.getUUID())));
+            viewer.connection.send(new ClientboundPlayerInfoRemovePacket(List.of(getVisualUuid(anchor))));
         }
 
         // Rebuild with updated profile/skin and re-send to players in the dimension
@@ -355,9 +356,13 @@ public final class NpcManager {
         return FAKE_PLAYERS.computeIfAbsent(anchor.getUUID(), uuid -> buildFakePlayer(level, anchor));
     }
 
+    private static UUID getVisualUuid(Entity anchor) {
+        return UUID.nameUUIDFromBytes(("npccraft:visual:" + anchor.getUUID()).getBytes(StandardCharsets.UTF_8));
+    }
+
     private static ServerPlayer buildFakePlayer(ServerLevel level, Entity anchor) {
         String displayName = clampProfileName(getNpcName(anchor));
-        GameProfile profile = new GameProfile(anchor.getUUID(), displayName);
+        GameProfile profile = new GameProfile(getVisualUuid(anchor), displayName);
 
         CompoundTag data = getNpcTag(anchor);
         String skinValue = data.getStringOr(KEY_SKIN_VALUE, "");
