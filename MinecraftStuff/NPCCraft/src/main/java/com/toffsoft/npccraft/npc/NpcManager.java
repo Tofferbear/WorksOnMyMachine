@@ -195,7 +195,13 @@ public final class NpcManager {
             return;
         }
 
-        // 2. Fallback to Mojang username lookup
+        // 2. Auto-detect MineSkin URLs or raw MineSkin hex IDs
+        if (NpcSkinLibrary.isMineSkinInput(trimmed)) {
+            applySkinFromMineSkinAsync(level, anchor, trimmed, null, onComplete);
+            return;
+        }
+
+        // 3. Fallback to Mojang username lookup
         MinecraftServer server = level.getServer();
         CompletableFuture.supplyAsync(() -> fetchSkinProperty(server, trimmed))
             .whenComplete((optionalProp, throwable) -> server.execute(() -> {

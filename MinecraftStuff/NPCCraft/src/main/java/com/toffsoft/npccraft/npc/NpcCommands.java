@@ -37,7 +37,7 @@ public final class NpcCommands {
                             StringArgumentType.getString(ctx, "name"),
                             null
                         ))
-                        .then(Commands.argument("skin", StringArgumentType.word())
+                        .then(Commands.argument("skin", StringArgumentType.greedyString())
                             .executes(ctx -> executeSpawn(
                                 ctx,
                                 StringArgumentType.getString(ctx, "name"),
@@ -48,7 +48,7 @@ public final class NpcCommands {
                 )
                 .then(Commands.literal("skin")
                     .then(Commands.argument("npc", StringArgumentType.string())
-                        .then(Commands.argument("skin", StringArgumentType.word())
+                        .then(Commands.argument("skin", StringArgumentType.greedyString())
                             .executes(this::executeSkin)
                         )
                     )
@@ -79,6 +79,13 @@ public final class NpcCommands {
                     )
                     .then(Commands.literal("reload")
                         .executes(this::executeSkinsReload)
+                    )
+                    .then(Commands.literal("save")
+                        .then(Commands.argument("preset", StringArgumentType.word())
+                            .then(Commands.argument("urlOrId", StringArgumentType.greedyString())
+                                .executes(this::executeSkinsSave)
+                            )
+                        )
                     )
                     .then(Commands.literal("delete")
                         .then(Commands.argument("preset", StringArgumentType.word())
@@ -266,6 +273,38 @@ public final class NpcCommands {
             true
         );
         return count;
+    }
+
+    private int executeSkinsSave(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String preset = StringArgumentType.getString(ctx, "preset");
+        String urlOrId = StringArgumentType.getString(ctx, "urlOrId");
+
+        source.sendSuccess(
+            () -> Component.literal("Importing MineSkin texture to save as preset '" + preset + "'..."),
+            false
+        );
+
+        var server = source.getServer();
+        java.util.concurrent.CompletableFuture.supplyAsync(() -> NpcSkinLibrary.fetchFromMineSkin(urlOrId))
+            .whenComplete((optionalProp, throwable) -> server.execute(() -> {
+                if (throwable != null || optionalProp.isEmpty()) {
+                    source.sendFailure(
+                        Component.literal("Failed to import MineSkin texture from '" + urlOrId + "'. Check server log for details.")
+                    );
+                    return;
+                }
+                if (NpcSkinLibrary.savePreset(preset, optionalProp.get())) {
+                    source.sendSuccess(
+                        () -> Component.literal("Saved skin preset '" + preset + "' to config/npccraft/skins.json.")
+                            .withStyle(ChatFormatting.GREEN),
+                        true
+                    );
+                } else {
+                    source.sendFailure(Component.literal("Failed to write preset '" + preset + "' to disk."));
+                }
+            }));
+        return 1;
     }
 
     private int executeSkinsDelete(CommandContext<CommandSourceStack> ctx) {

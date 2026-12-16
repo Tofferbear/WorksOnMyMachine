@@ -143,6 +143,17 @@ public final class NpcSkinLibrary {
         return keys;
     }
 
+    public static boolean isMineSkinInput(String input) {
+        if (input == null) {
+            return false;
+        }
+        String trimmed = input.trim();
+        return trimmed.startsWith("http://")
+            || trimmed.startsWith("https://")
+            || MINESKIN_PAGE_PATTERN.matcher(trimmed).matches()
+            || (trimmed.length() >= 32 && RAW_ID_PATTERN.matcher(trimmed).matches());
+    }
+
     /**
      * Fetches a Mojang-signed {@link Property} ("textures") from MineSkin.
      * Accepts:
