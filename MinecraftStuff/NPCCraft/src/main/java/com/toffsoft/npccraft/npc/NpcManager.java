@@ -180,12 +180,23 @@ public final class NpcManager {
     public static void applySkinAsync(
         ServerLevel level,
         Entity anchor,
-        String skinUsername,
+        String skinNameOrPreset,
         @Nullable Consumer<Boolean> onComplete
     ) {
-        MinecraftServer server = level.getServer();
-        String trimmed = skinUsername.trim();
+        String trimmed = skinNameOrPreset.trim();
 
+        // 1. Check local config/npccraft/skins.json presets first (instant, offline-safe)
+        Optional<Property> preset = NpcSkinLibrary.getPreset(trimmed);
+        if (preset.isPresent()) {
+            applySkinProperty(level, anchor, trimmed, preset.get());
+            if (onComplete != null) {
+                onComplete.accept(true);
+            }
+            return;
+        }
+
+        // 2. Fallback to Mojang username lookup
+        MinecraftServer server = level.getServer();
         CompletableFuture.supplyAsync(() -> fetchSkinProperty(server, trimmed))
             .whenComplete((optionalProp, throwable) -> server.execute(() -> {
                 if (throwable != null) {
@@ -202,23 +213,65 @@ public final class NpcManager {
                     return;
                 }
 
-                Property textures = optionalProp.get();
-                CompoundTag persistent = anchor.getPersistentData();
-                CompoundTag data = persistent.getCompoundOrEmpty(NBT_ROOT);
-                data.putString(KEY_SKIN_NAME, trimmed);
-                data.putString(KEY_SKIN_VALUE, textures.value());
-                if (textures.hasSignature() && textures.signature() != null) {
-                    data.putString(KEY_SKIN_SIGNATURE, textures.signature());
-                } else {
-                    data.remove(KEY_SKIN_SIGNATURE);
-                }
-                persistent.put(NBT_ROOT, data);
-
-                refreshNpcVisuals(level, anchor);
+                applySkinProperty(level, anchor, trimmed, optionalProp.get());
                 if (onComplete != null) {
                     onComplete.accept(true);
                 }
             }));
+    }
+
+    public static void applySkinFromMineSkinAsync(
+        ServerLevel level,
+        Entity anchor,
+        String urlOrId,
+        @Nullable String saveAsPreset,
+        @Nullable Consumer<Boolean> onComplete
+    ) {
+        MinecraftServer server = level.getServer();
+        String trimmed = urlOrId.trim();
+
+        CompletableFuture.supplyAsync(() -> NpcSkinLibrary.fetchFromMineSkin(trimmed))
+            .whenComplete((optionalProp, throwable) -> server.execute(() -> {
+                if (throwable != null) {
+                    LOGGER.warn("Error fetching MineSkin '{}': {}", trimmed, throwable.getMessage());
+                    if (onComplete != null) {
+                        onComplete.accept(false);
+                    }
+                    return;
+                }
+                if (optionalProp.isEmpty() || anchor.isRemoved()) {
+                    if (onComplete != null) {
+                        onComplete.accept(false);
+                    }
+                    return;
+                }
+
+                Property textures = optionalProp.get();
+                String label = (saveAsPreset != null && !saveAsPreset.isBlank()) ? saveAsPreset.trim() : trimmed;
+                if (saveAsPreset != null && !saveAsPreset.isBlank()) {
+                    NpcSkinLibrary.savePreset(saveAsPreset, textures);
+                }
+
+                applySkinProperty(level, anchor, label, textures);
+                if (onComplete != null) {
+                    onComplete.accept(true);
+                }
+            }));
+    }
+
+    private static void applySkinProperty(ServerLevel level, Entity anchor, String skinLabel, Property textures) {
+        CompoundTag persistent = anchor.getPersistentData();
+        CompoundTag data = persistent.getCompoundOrEmpty(NBT_ROOT);
+        data.putString(KEY_SKIN_NAME, skinLabel);
+        data.putString(KEY_SKIN_VALUE, textures.value());
+        if (textures.hasSignature() && textures.signature() != null) {
+            data.putString(KEY_SKIN_SIGNATURE, textures.signature());
+        } else {
+            data.remove(KEY_SKIN_SIGNATURE);
+        }
+        persistent.put(NBT_ROOT, data);
+
+        refreshNpcVisuals(level, anchor);
     }
 
     public static void sendSpawnPackets(ServerPlayer viewer, Entity anchor) {

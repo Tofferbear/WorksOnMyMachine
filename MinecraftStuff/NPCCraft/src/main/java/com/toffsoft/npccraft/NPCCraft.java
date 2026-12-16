@@ -3,6 +3,7 @@ package com.toffsoft.npccraft;
 import com.mojang.logging.LogUtils;
 import com.toffsoft.npccraft.npc.NpcCommands;
 import com.toffsoft.npccraft.npc.NpcEvents;
+import com.toffsoft.npccraft.npc.NpcSkinLibrary;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.server.ServerStartingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -28,5 +29,6 @@ public class NPCCraft {
     @SubscribeEvent
     public void onServerStarting(ServerStartingEvent event) {
         LOGGER.info("NPC Craft (server-side) version: {} starting...", getModVersion());
+        NpcSkinLibrary.load();
     }
 }

@@ -48,8 +48,41 @@ public final class NpcCommands {
                 )
                 .then(Commands.literal("skin")
                     .then(Commands.argument("npc", StringArgumentType.string())
-                        .then(Commands.argument("username", StringArgumentType.word())
+                        .then(Commands.argument("skin", StringArgumentType.word())
                             .executes(this::executeSkin)
+                        )
+                    )
+                )
+                .then(Commands.literal("skinurl")
+                    .then(Commands.argument("npc", StringArgumentType.string())
+                        .then(Commands.argument("urlOrId", StringArgumentType.string())
+                            .executes(ctx -> executeSkinUrl(
+                                ctx,
+                                StringArgumentType.getString(ctx, "npc"),
+                                StringArgumentType.getString(ctx, "urlOrId"),
+                                null
+                            ))
+                            .then(Commands.argument("saveAsPreset", StringArgumentType.word())
+                                .executes(ctx -> executeSkinUrl(
+                                    ctx,
+                                    StringArgumentType.getString(ctx, "npc"),
+                                    StringArgumentType.getString(ctx, "urlOrId"),
+                                    StringArgumentType.getString(ctx, "saveAsPreset")
+                                ))
+                            )
+                        )
+                    )
+                )
+                .then(Commands.literal("skins")
+                    .then(Commands.literal("list")
+                        .executes(this::executeSkinsList)
+                    )
+                    .then(Commands.literal("reload")
+                        .executes(this::executeSkinsReload)
+                    )
+                    .then(Commands.literal("delete")
+                        .then(Commands.argument("preset", StringArgumentType.word())
+                            .executes(this::executeSkinsDelete)
                         )
                     )
                 )
@@ -132,7 +165,7 @@ public final class NpcCommands {
     private int executeSkin(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
         String query = StringArgumentType.getString(ctx, "npc");
-        String username = StringArgumentType.getString(ctx, "username");
+        String skin = StringArgumentType.getString(ctx, "skin");
 
         Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
         if (found.isEmpty()) {
@@ -142,25 +175,111 @@ public final class NpcCommands {
 
         Entity npc = found.get();
         String npcName = NpcManager.getNpcName(npc);
-        source.sendSuccess(
-            () -> Component.literal("Fetching skin '" + username + "' for NPC '" + npcName + "'..."),
-            false
-        );
+        boolean isLocalPreset = NpcSkinLibrary.getPreset(skin).isPresent();
+        if (!isLocalPreset) {
+            source.sendSuccess(
+                () -> Component.literal("Fetching skin '" + skin + "' for NPC '" + npcName + "'..."),
+                false
+            );
+        }
 
-        NpcManager.applySkinAsync(source.getLevel(), npc, username, success -> {
+        NpcManager.applySkinAsync(source.getLevel(), npc, skin, success -> {
             if (success) {
                 source.sendSuccess(
-                    () -> Component.literal("Applied skin '" + username + "' to NPC '" + npcName + "'.")
+                    () -> Component.literal("Applied skin '" + skin + "' to NPC '" + npcName + "'.")
                         .withStyle(ChatFormatting.GREEN),
                     true
                 );
             } else {
                 source.sendFailure(
-                    Component.literal("Could not fetch skin for Minecraft username '" + username + "'.")
+                    Component.literal("Could not find skin preset or Minecraft username '" + skin + "'.")
                 );
             }
         });
         return 1;
+    }
+
+    private int executeSkinUrl(
+        CommandContext<CommandSourceStack> ctx,
+        String query,
+        String urlOrId,
+        @Nullable String saveAsPreset
+    ) {
+        CommandSourceStack source = ctx.getSource();
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        String npcName = NpcManager.getNpcName(npc);
+        source.sendSuccess(
+            () -> Component.literal("Importing skin from MineSkin for NPC '" + npcName + "'..."),
+            false
+        );
+
+        NpcManager.applySkinFromMineSkinAsync(source.getLevel(), npc, urlOrId, saveAsPreset, success -> {
+            if (success) {
+                String savedNote = (saveAsPreset != null && !saveAsPreset.isBlank())
+                    ? " and saved as preset '" + saveAsPreset + "'"
+                    : "";
+                source.sendSuccess(
+                    () -> Component.literal("Applied MineSkin texture to NPC '" + npcName + "'" + savedNote + ".")
+                        .withStyle(ChatFormatting.GREEN),
+                    true
+                );
+            } else {
+                source.sendFailure(
+                    Component.literal("Failed to fetch skin from MineSkin for '" + urlOrId + "'. Check server log for details.")
+                );
+            }
+        });
+        return 1;
+    }
+
+    private int executeSkinsList(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        List<String> presets = NpcSkinLibrary.listPresets();
+        if (presets.isEmpty()) {
+            source.sendSuccess(
+                () -> Component.literal("No saved skin presets in config/npccraft/skins.json."),
+                false
+            );
+            return 0;
+        }
+
+        source.sendSuccess(
+            () -> Component.literal("Saved skin presets (" + presets.size() + "): " + String.join(", ", presets))
+                .withStyle(ChatFormatting.GOLD),
+            false
+        );
+        return presets.size();
+    }
+
+    private int executeSkinsReload(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        int count = NpcSkinLibrary.load();
+        source.sendSuccess(
+            () -> Component.literal("Reloaded " + count + " skin preset(s) from config/npccraft/skins.json.")
+                .withStyle(ChatFormatting.GREEN),
+            true
+        );
+        return count;
+    }
+
+    private int executeSkinsDelete(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String preset = StringArgumentType.getString(ctx, "preset");
+        if (NpcSkinLibrary.deletePreset(preset)) {
+            source.sendSuccess(
+                () -> Component.literal("Deleted skin preset '" + preset + "'.").withStyle(ChatFormatting.YELLOW),
+                true
+            );
+            return 1;
+        }
+        source.sendFailure(Component.literal("No skin preset named '" + preset + "'."));
+        return 0;
     }
 
     private int executeList(CommandContext<CommandSourceStack> ctx) {
