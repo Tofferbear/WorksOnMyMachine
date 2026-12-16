@@ -1,0 +1,40 @@
+package com.toffsoft.npccraft.npc;
+
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraftforge.event.entity.player.PlayerInteractEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+
+public final class NpcEvents {
+
+    @SubscribeEvent
+    public void onEntityInteract(PlayerInteractEvent.EntityInteract event) {
+        if (event.getLevel().isClientSide()) {
+            return;
+        }
+        if (event.getHand() != InteractionHand.MAIN_HAND) {
+            return;
+        }
+
+        Entity target = event.getTarget();
+        if (!NpcManager.isNpc(target)) {
+            return;
+        }
+
+        event.setCanceled(true);
+        event.setCancellationResult(InteractionResult.SUCCESS);
+
+        Player player = event.getEntity();
+        String npcName = NpcManager.getNpcName(target);
+        String dialogue = NpcManager.getDialogue(target);
+
+        Component message = Component.literal("[" + npcName + "] ")
+            .withStyle(ChatFormatting.GOLD)
+            .append(Component.literal(dialogue).withStyle(ChatFormatting.WHITE));
+        player.displayClientMessage(message, false);
+    }
+}
