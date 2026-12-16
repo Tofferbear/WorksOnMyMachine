@@ -2,11 +2,13 @@ package com.toffsoft.npccraft.npc;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
@@ -53,6 +55,13 @@ public final class NpcEvents {
             .withStyle(ChatFormatting.GOLD)
             .append(Component.literal(dialogue).withStyle(ChatFormatting.WHITE));
         player.displayClientMessage(message, false);
+    }
+
+    @SubscribeEvent
+    public void onLevelTick(TickEvent.LevelTickEvent event) {
+        if (event.phase == TickEvent.Phase.END && event.level instanceof ServerLevel serverLevel) {
+            NpcRoamController.tickLevel(serverLevel);
+        }
     }
 
     @SubscribeEvent

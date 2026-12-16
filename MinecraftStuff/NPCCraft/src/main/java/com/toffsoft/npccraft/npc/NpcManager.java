@@ -87,6 +87,7 @@ public final class NpcManager {
 
     public static void clearCache() {
         FAKE_PLAYERS.clear();
+        NpcRoamController.clearState();
     }
 
     public static boolean isNpc(@Nullable Entity entity) {
@@ -329,6 +330,7 @@ public final class NpcManager {
                 sendDespawnPackets(viewer, anchor);
             }
             FAKE_PLAYERS.remove(anchor.getUUID());
+            NpcRoamController.removeState(anchor.getUUID());
         }
         anchor.discard();
     }
@@ -352,8 +354,23 @@ public final class NpcManager {
         }
     }
 
-    private static ServerPlayer getOrCreateFakePlayer(ServerLevel level, Entity anchor) {
+    static ServerPlayer getOrCreateFakePlayer(ServerLevel level, Entity anchor) {
         return FAKE_PLAYERS.computeIfAbsent(anchor.getUUID(), uuid -> buildFakePlayer(level, anchor));
+    }
+
+    static CompoundTag getOrCreateNpcTag(Entity entity) {
+        return entity.getPersistentData().getCompoundOrEmpty(NBT_ROOT);
+    }
+
+    static void saveNpcTag(Entity entity, CompoundTag data) {
+        entity.getPersistentData().put(NBT_ROOT, data);
+    }
+
+    static void updateStoredRotation(Entity anchor, float yRot, float xRot) {
+        CompoundTag data = getOrCreateNpcTag(anchor);
+        data.putFloat(KEY_YAW, yRot);
+        data.putFloat(KEY_PITCH, xRot);
+        saveNpcTag(anchor, data);
     }
 
     private static UUID getVisualUuid(Entity anchor) {

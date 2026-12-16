@@ -1,6 +1,7 @@
 package com.toffsoft.npccraft.npc;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import java.util.List;
@@ -9,6 +10,7 @@ import javax.annotation.Nullable;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -64,6 +66,26 @@ public final class NpcCommands {
                 .then(Commands.literal("move")
                     .then(Commands.argument("npc", StringArgumentType.string())
                         .executes(this::executeMove)
+                    )
+                )
+                .then(Commands.literal("roam")
+                    .then(Commands.argument("npc", StringArgumentType.string())
+                        .then(Commands.literal("off")
+                            .executes(this::executeRoamOff)
+                        )
+                        .then(Commands.literal("clear")
+                            .executes(this::executeRoamOff)
+                        )
+                        .then(Commands.literal("radius")
+                            .then(Commands.argument("blocks", IntegerArgumentType.integer(1, 64))
+                                .executes(this::executeRoamRadius)
+                            )
+                        )
+                        .then(Commands.argument("from", BlockPosArgument.blockPos())
+                            .then(Commands.argument("to", BlockPosArgument.blockPos())
+                                .executes(this::executeRoamCube)
+                            )
+                        )
                     )
                 )
                 .then(Commands.literal("remove")
@@ -155,13 +177,17 @@ public final class NpcCommands {
         );
         for (Entity npc : npcs) {
             BlockPos pos = npc.blockPosition();
+            String roamInfo = NpcRoamController.getRoamBounds(npc)
+                .map(b -> " [roam: " + b.format() + "]")
+                .orElse(" [stationary]");
             String line = String.format(
-                " - %s (id: %s) @ [%d, %d, %d]",
+                " - %s (id: %s) @ [%d, %d, %d]%s",
                 NpcManager.getNpcName(npc),
                 NpcManager.getNpcId(npc),
                 pos.getX(),
                 pos.getY(),
-                pos.getZ()
+                pos.getZ(),
+                roamInfo
             );
             source.sendSuccess(() -> Component.literal(line), false);
         }
@@ -203,6 +229,78 @@ public final class NpcCommands {
         NpcManager.moveNpc(source.getLevel(), npc, source.getPosition(), rot.y, rot.x);
         source.sendSuccess(
             () -> Component.literal("Moved NPC '" + NpcManager.getNpcName(npc) + "' to your position."),
+            true
+        );
+        return 1;
+    }
+
+    private int executeRoamCube(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+        BlockPos from = BlockPosArgument.getBlockPos(ctx, "from");
+        BlockPos to = BlockPosArgument.getBlockPos(ctx, "to");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        NpcRoamController.setRoamArea(npc, from, to);
+        String boundsStr = NpcRoamController.getRoamBounds(npc)
+            .map(NpcRoamController.RoamBounds::format)
+            .orElse("");
+        source.sendSuccess(
+            () -> Component.literal("Set roam area for '" + NpcManager.getNpcName(npc) + "' to " + boundsStr)
+                .withStyle(ChatFormatting.GREEN),
+            true
+        );
+        return 1;
+    }
+
+    private int executeRoamRadius(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+        int radius = IntegerArgumentType.getInteger(ctx, "blocks");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        BlockPos center = npc.blockPosition();
+        BlockPos from = center.offset(-radius, -2, -radius);
+        BlockPos to = center.offset(radius, 2, radius);
+        NpcRoamController.setRoamArea(npc, from, to);
+        String boundsStr = NpcRoamController.getRoamBounds(npc)
+            .map(NpcRoamController.RoamBounds::format)
+            .orElse("");
+        source.sendSuccess(
+            () -> Component.literal("Set roam area for '" + NpcManager.getNpcName(npc) + "' (radius " + radius + "): " + boundsStr)
+                .withStyle(ChatFormatting.GREEN),
+            true
+        );
+        return 1;
+    }
+
+    private int executeRoamOff(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        NpcRoamController.clearRoamArea(npc);
+        source.sendSuccess(
+            () -> Component.literal("Disabled roaming for '" + NpcManager.getNpcName(npc) + "' (now stationary).")
+                .withStyle(ChatFormatting.YELLOW),
             true
         );
         return 1;
