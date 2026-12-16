@@ -143,11 +143,24 @@ public final class NpcSkinLibrary {
         return keys;
     }
 
-    public static boolean isMineSkinInput(String input) {
+    public static String stripQuotes(String input) {
         if (input == null) {
-            return false;
+            return "";
         }
         String trimmed = input.trim();
+        if (trimmed.length() >= 2
+            && ((trimmed.startsWith("\"") && trimmed.endsWith("\""))
+                || (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
+            return trimmed.substring(1, trimmed.length() - 1).trim();
+        }
+        return trimmed;
+    }
+
+    public static boolean isMineSkinInput(String input) {
+        String trimmed = stripQuotes(input);
+        if (trimmed.isEmpty()) {
+            return false;
+        }
         return trimmed.startsWith("http://")
             || trimmed.startsWith("https://")
             || MINESKIN_PAGE_PATTERN.matcher(trimmed).matches()
@@ -162,7 +175,7 @@ public final class NpcSkinLibrary {
      *  - A direct HTTP(S) image URL to a skin PNG (uploaded via MineSkin generate endpoint)
      */
     public static Optional<Property> fetchFromMineSkin(String urlOrId) {
-        String input = urlOrId.trim();
+        String input = stripQuotes(urlOrId);
         if (input.isEmpty()) {
             return Optional.empty();
         }

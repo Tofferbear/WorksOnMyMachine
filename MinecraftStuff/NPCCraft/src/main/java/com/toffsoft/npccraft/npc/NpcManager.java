@@ -183,7 +183,7 @@ public final class NpcManager {
         String skinNameOrPreset,
         @Nullable Consumer<Boolean> onComplete
     ) {
-        String trimmed = skinNameOrPreset.trim();
+        String trimmed = NpcSkinLibrary.stripQuotes(skinNameOrPreset);
 
         // 1. Check local config/npccraft/skins.json presets first (instant, offline-safe)
         Optional<Property> preset = NpcSkinLibrary.getPreset(trimmed);
@@ -234,7 +234,7 @@ public final class NpcManager {
         @Nullable Consumer<Boolean> onComplete
     ) {
         MinecraftServer server = level.getServer();
-        String trimmed = urlOrId.trim();
+        String trimmed = NpcSkinLibrary.stripQuotes(urlOrId);
 
         CompletableFuture.supplyAsync(() -> NpcSkinLibrary.fetchFromMineSkin(trimmed))
             .whenComplete((optionalProp, throwable) -> server.execute(() -> {
