@@ -1,6 +1,7 @@
 package com.toffsoft.npccraft.npc;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
@@ -38,6 +39,16 @@ public final class NpcCommands {
                     .then(Commands.argument("npc", StringArgumentType.string())
                         .then(Commands.argument("index", IntegerArgumentType.integer(1))
                             .executes(this::executeClick)
+                        )
+                    )
+                )
+                .then(Commands.literal("questclick")
+                    .then(Commands.argument("npc", StringArgumentType.string())
+                        .then(Commands.literal("accept")
+                            .executes(ctx -> executeQuestClick(ctx, true))
+                        )
+                        .then(Commands.literal("complete")
+                            .executes(ctx -> executeQuestClick(ctx, false))
                         )
                     )
                 )
@@ -197,6 +208,50 @@ public final class NpcCommands {
                                     .requires(NpcPermissions::isOp)
                                     .then(Commands.argument("value", StringArgumentType.greedyString())
                                         .executes(ctx -> executeActionAdd(ctx, "cmd"))
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+                .then(Commands.literal("quest")
+                    .requires(NpcPermissions::canManageNpcs)
+                    .then(Commands.argument("npc", StringArgumentType.string())
+                        .then(Commands.literal("info")
+                            .executes(this::executeQuestInfo)
+                        )
+                        .then(Commands.literal("clear")
+                            .requires(NpcPermissions::isOp)
+                            .executes(this::executeQuestClear)
+                        )
+                        .then(Commands.literal("prompt")
+                            .requires(NpcPermissions::isOp)
+                            .then(Commands.argument("message", StringArgumentType.greedyString())
+                                .executes(this::executeQuestPrompt)
+                            )
+                        )
+                        .then(Commands.literal("complete")
+                            .requires(NpcPermissions::isOp)
+                            .then(Commands.argument("message", StringArgumentType.greedyString())
+                                .executes(this::executeQuestCompleteMsg)
+                            )
+                        )
+                        .then(Commands.literal("set")
+                            .requires(NpcPermissions::isOp)
+                            .then(Commands.argument("title", StringArgumentType.string())
+                                .then(Commands.argument("needItem", StringArgumentType.string())
+                                    .then(Commands.argument("needCount", IntegerArgumentType.integer(1, 2304))
+                                        .then(Commands.argument("rewardItem", StringArgumentType.string())
+                                            .then(Commands.argument("rewardCount", IntegerArgumentType.integer(1, 2304))
+                                                .executes(ctx -> executeQuestSet(ctx, false))
+                                                .then(Commands.argument("repeatable", BoolArgumentType.bool())
+                                                    .executes(ctx -> executeQuestSet(
+                                                        ctx,
+                                                        BoolArgumentType.getBool(ctx, "repeatable")
+                                                    ))
+                                                )
+                                            )
+                                        )
                                     )
                                 )
                             )
@@ -1126,5 +1181,178 @@ public final class NpcCommands {
         }
 
         return 0;
+    }
+
+    // ---- Built-In Fetch Quest Commands ----
+
+    private int executeQuestSet(CommandContext<CommandSourceStack> ctx, boolean repeatable) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+        String title = NpcSkinLibrary.stripQuotes(StringArgumentType.getString(ctx, "title"));
+        String needItemRaw = StringArgumentType.getString(ctx, "needItem");
+        int needCount = IntegerArgumentType.getInteger(ctx, "needCount");
+        String rewardItemRaw = StringArgumentType.getString(ctx, "rewardItem");
+        int rewardCount = IntegerArgumentType.getInteger(ctx, "rewardCount");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        if (NpcQuestManager.resolveItem(needItemRaw).isEmpty()) {
+            source.sendFailure(Component.literal("Unknown required item: '" + needItemRaw + "'."));
+            return 0;
+        }
+        if (NpcQuestManager.resolveItem(rewardItemRaw).isEmpty()) {
+            source.sendFailure(Component.literal("Unknown reward item: '" + rewardItemRaw + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        String needId = NpcQuestManager.normalizeItemId(needItemRaw);
+        String rewardId = NpcQuestManager.normalizeItemId(rewardItemRaw);
+
+        // Preserve any existing custom prompt/complete messages if updating the quest
+        Optional<NpcQuestManager.QuestDef> existing = NpcQuestManager.getQuest(npc);
+        String prompt = existing.map(NpcQuestManager.QuestDef::prompt).orElse("");
+        String completeMsg = existing.map(NpcQuestManager.QuestDef::completeMsg).orElse("");
+
+        NpcQuestManager.setQuest(npc, new NpcQuestManager.QuestDef(
+            title, needId, needCount, rewardId, rewardCount, repeatable, prompt, completeMsg
+        ));
+
+        String modeLabel = repeatable ? "repeatable" : "one-time";
+        source.sendSuccess(
+            () -> Component.literal(
+                "Set " + modeLabel + " quest '" + title + "' on '" + NpcManager.getNpcName(npc) + "': "
+                    + needCount + "x " + NpcQuestManager.getItemDisplayName(needId)
+                    + " -> " + rewardCount + "x " + NpcQuestManager.getItemDisplayName(rewardId)
+            ).withStyle(ChatFormatting.GREEN),
+            true
+        );
+        return 1;
+    }
+
+    private int executeQuestPrompt(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+        String message = StringArgumentType.getString(ctx, "message");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        if (!NpcQuestManager.setPrompt(npc, message)) {
+            source.sendFailure(Component.literal("'" + NpcManager.getNpcName(npc) + "' does not have a quest yet. Run /npc quest <npc> set ... first."));
+            return 0;
+        }
+        source.sendSuccess(
+            () -> Component.literal("Updated quest prompt for '" + NpcManager.getNpcName(npc) + "'.").withStyle(ChatFormatting.GREEN),
+            true
+        );
+        return 1;
+    }
+
+    private int executeQuestCompleteMsg(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+        String message = StringArgumentType.getString(ctx, "message");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        if (!NpcQuestManager.setCompleteMessage(npc, message)) {
+            source.sendFailure(Component.literal("'" + NpcManager.getNpcName(npc) + "' does not have a quest yet. Run /npc quest <npc> set ... first."));
+            return 0;
+        }
+        source.sendSuccess(
+            () -> Component.literal("Updated quest completion message for '" + NpcManager.getNpcName(npc) + "'.").withStyle(ChatFormatting.GREEN),
+            true
+        );
+        return 1;
+    }
+
+    private int executeQuestInfo(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        String npcName = NpcManager.getNpcName(npc);
+        Optional<NpcQuestManager.QuestDef> questOpt = NpcQuestManager.getQuest(npc);
+        if (questOpt.isEmpty()) {
+            source.sendSuccess(() -> Component.literal("'" + npcName + "' has no quest configured."), false);
+            return 0;
+        }
+
+        NpcQuestManager.QuestDef q = questOpt.get();
+        source.sendSuccess(
+            () -> Component.literal(
+                "Quest on '" + npcName + "': '" + q.title() + "' (" + (q.repeatable() ? "repeatable" : "one-time") + ")\n"
+                    + "  Needs: " + q.needCount() + "x " + q.needItemId() + "\n"
+                    + "  Reward: " + q.rewardCount() + "x " + q.rewardItemId()
+            ).withStyle(ChatFormatting.GOLD),
+            false
+        );
+        return 1;
+    }
+
+    private int executeQuestClear(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        NpcQuestManager.clearQuest(npc);
+        source.sendSuccess(
+            () -> Component.literal("Cleared quest from '" + NpcManager.getNpcName(npc) + "'.").withStyle(ChatFormatting.YELLOW),
+            true
+        );
+        return 1;
+    }
+
+    private int executeQuestClick(CommandContext<CommandSourceStack> ctx, boolean isAccept) {
+        CommandSourceStack source = ctx.getSource();
+        if (!(source.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)) {
+            return 0;
+        }
+
+        String query = StringArgumentType.getString(ctx, "npc");
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("That NPC is no longer nearby."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        if (player.distanceToSqr(npc) > 12.0 * 12.0) {
+            source.sendFailure(Component.literal("Move closer to '" + NpcManager.getNpcName(npc) + "' to interact."));
+            return 0;
+        }
+
+        if (isAccept) {
+            NpcQuestManager.handleAccept(player, npc);
+        } else {
+            NpcQuestManager.handleComplete(player, npc);
+        }
+        return 1;
     }
 }

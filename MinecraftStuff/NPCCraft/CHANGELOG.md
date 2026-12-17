@@ -1,5 +1,9 @@
 # NPC Craft Changelog
 
+## 1.2.1
+- Added built-in fetch quest system (no datapacks required!) via `/npc quest <npc> set "<title>" <need_item> <need_count> <reward_item> <reward_count> [repeatable]`
+- Players see clickable `[Accept Quest]`, live inventory progress, and `[Complete Quest]` buttons when right-clicking quest NPCs, with automatic item turn-in, reward delivery, level-up chime, and per-player persistence in `config/npccraft/quests.json`
+
 ## 1.2.0
 - Improved roaming collision: NPCs now check their full player footprint (`0.64 x 0.64`) against walls and slide smoothly around corners instead of clipping halfway into walls
 - Added clickable dialogue actions & quest hooks (`/npc action <npc> add "<label>" cmd|url|reply <value>`) rendered as clickable chat buttons for vanilla clients, with safe server-side execution via `/npc click`

@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils;
 import com.toffsoft.npccraft.npc.NpcCommands;
 import com.toffsoft.npccraft.npc.NpcEvents;
 import com.toffsoft.npccraft.npc.NpcPermissions;
+import com.toffsoft.npccraft.npc.NpcQuestManager;
 import com.toffsoft.npccraft.npc.NpcRegistry;
 import com.toffsoft.npccraft.npc.NpcSkinLibrary;
 //? if <26.3 {
@@ -53,5 +54,6 @@ public class NPCCraft {
         NpcSkinLibrary.load();
         NpcRegistry.load();
         NpcPermissions.load();
+        NpcQuestManager.load();
     }
 }

@@ -116,6 +116,8 @@ public final class NpcEvents {
             }
             sendChat(player, buttonBar);
         }
+
+        NpcQuestManager.sendQuestUi(player, target);
     }
 
     private static MutableComponent buildActionButton(String npcId, int index, NpcManager.NpcAction action) {
