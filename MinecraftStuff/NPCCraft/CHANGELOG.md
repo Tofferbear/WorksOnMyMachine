@@ -1,5 +1,10 @@
 # NPC Craft Changelog
 
+## 1.2.0
+- Improved roaming collision: NPCs now check their full player footprint (`0.64 x 0.64`) against walls and slide smoothly around corners instead of clipping halfway into walls
+- Added clickable dialogue actions & quest hooks (`/npc action <npc> add "<label>" cmd|url|reply <value>`) rendered as clickable chat buttons for vanilla clients, with safe server-side execution via `/npc click`
+- Added OP + builder whitelist permissions (`config/npccraft/whitelist.json`) via `/npc allow <player>`, `/npc disallow <player>`, and `/npc whitelist`
+
 ## 1.1.13
 - Server-side only Forge mod compatible with unmodded vanilla clients (hidden from the TAB list)
 - Player-model NPCs with full outer skin layers

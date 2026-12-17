@@ -33,12 +33,34 @@ public final class NpcCommands {
 
         dispatcher.register(
             Commands.literal("npc")
-                //? if >=1.21.11 {
-                /*.requires(source -> source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))*/
-                //?} else {
-                .requires(source -> source.hasPermission(2))
-                //?}
+                // Open to all players so survival players can click NPC quest/dialogue action buttons
+                .then(Commands.literal("click")
+                    .then(Commands.argument("npc", StringArgumentType.string())
+                        .then(Commands.argument("index", IntegerArgumentType.integer(1))
+                            .executes(this::executeClick)
+                        )
+                    )
+                )
+                // OP-only builder whitelist management
+                .then(Commands.literal("allow")
+                    .requires(NpcPermissions::isOp)
+                    .then(Commands.argument("player", StringArgumentType.word())
+                        .executes(this::executeAllow)
+                    )
+                )
+                .then(Commands.literal("disallow")
+                    .requires(NpcPermissions::isOp)
+                    .then(Commands.argument("player", StringArgumentType.word())
+                        .executes(this::executeDisallow)
+                    )
+                )
+                .then(Commands.literal("whitelist")
+                    .requires(NpcPermissions::isOp)
+                    .executes(this::executeWhitelist)
+                )
+                // Builder commands (OPs + whitelisted builders)
                 .then(Commands.literal("spawn")
+                    .requires(NpcPermissions::canManageNpcs)
                     .then(Commands.argument("name", StringArgumentType.string())
                         .executes(ctx -> executeSpawn(
                             ctx,
@@ -55,6 +77,7 @@ public final class NpcCommands {
                     )
                 )
                 .then(Commands.literal("skin")
+                    .requires(NpcPermissions::canManageNpcs)
                     .then(Commands.argument("npc", StringArgumentType.string())
                         .then(Commands.argument("skin", StringArgumentType.greedyString())
                             .executes(this::executeSkin)
@@ -62,6 +85,7 @@ public final class NpcCommands {
                     )
                 )
                 .then(Commands.literal("skinurl")
+                    .requires(NpcPermissions::canManageNpcs)
                     .then(Commands.argument("npc", StringArgumentType.string())
                         .then(Commands.argument("urlOrId", StringArgumentType.string())
                             .executes(ctx -> executeSkinUrl(
@@ -82,6 +106,7 @@ public final class NpcCommands {
                     )
                 )
                 .then(Commands.literal("skins")
+                    .requires(NpcPermissions::canManageNpcs)
                     .then(Commands.literal("list")
                         .executes(this::executeSkinsList)
                     )
@@ -102,9 +127,11 @@ public final class NpcCommands {
                     )
                 )
                 .then(Commands.literal("list")
+                    .requires(NpcPermissions::canManageNpcs)
                     .executes(this::executeList)
                 )
                 .then(Commands.literal("dialogue")
+                    .requires(NpcPermissions::canManageNpcs)
                     .then(Commands.argument("npc", StringArgumentType.string())
                         .then(Commands.literal("list")
                             .executes(this::executeDialogueList)
@@ -140,22 +167,62 @@ public final class NpcCommands {
                         )
                     )
                 )
+                .then(Commands.literal("action")
+                    .requires(NpcPermissions::canManageNpcs)
+                    .then(Commands.argument("npc", StringArgumentType.string())
+                        .then(Commands.literal("list")
+                            .executes(this::executeActionList)
+                        )
+                        .then(Commands.literal("clear")
+                            .executes(this::executeActionClear)
+                        )
+                        .then(Commands.literal("remove")
+                            .then(Commands.argument("index", IntegerArgumentType.integer(1))
+                                .executes(this::executeActionRemove)
+                            )
+                        )
+                        .then(Commands.literal("add")
+                            .then(Commands.argument("label", StringArgumentType.string())
+                                .then(Commands.literal("url")
+                                    .then(Commands.argument("value", StringArgumentType.greedyString())
+                                        .executes(ctx -> executeActionAdd(ctx, "url"))
+                                    )
+                                )
+                                .then(Commands.literal("reply")
+                                    .then(Commands.argument("value", StringArgumentType.greedyString())
+                                        .executes(ctx -> executeActionAdd(ctx, "reply"))
+                                    )
+                                )
+                                .then(Commands.literal("cmd")
+                                    .requires(NpcPermissions::isOp)
+                                    .then(Commands.argument("value", StringArgumentType.greedyString())
+                                        .executes(ctx -> executeActionAdd(ctx, "cmd"))
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
                 .then(Commands.literal("move")
+                    .requires(NpcPermissions::canManageNpcs)
                     .then(Commands.argument("npc", StringArgumentType.string())
                         .executes(this::executeMove)
                     )
                 )
                 .then(Commands.literal("tp")
+                    .requires(NpcPermissions::canManageNpcs)
                     .then(Commands.argument("npc", StringArgumentType.string())
                         .executes(this::executeMove)
                     )
                 )
                 .then(Commands.literal("summon")
+                    .requires(NpcPermissions::canManageNpcs)
                     .then(Commands.argument("npc", StringArgumentType.string())
                         .executes(this::executeMove)
                     )
                 )
                 .then(Commands.literal("roam")
+                    .requires(NpcPermissions::canManageNpcs)
                     .then(Commands.argument("npc", StringArgumentType.string())
                         .then(Commands.literal("pos1")
                             .executes(ctx -> executeRoamCorner(ctx, 1))
@@ -182,6 +249,7 @@ public final class NpcCommands {
                     )
                 )
                 .then(Commands.literal("remove")
+                    .requires(NpcPermissions::canManageNpcs)
                     .then(Commands.argument("npc", StringArgumentType.string())
                         .executes(this::executeRemove)
                     )
@@ -191,11 +259,7 @@ public final class NpcCommands {
         // Shorthand command preserved from initial prototype
         dispatcher.register(
             Commands.literal("spawnnpc")
-                //? if >=1.21.11 {
-                /*.requires(source -> source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))*/
-                //?} else {
-                .requires(source -> source.hasPermission(2))
-                //?}
+                .requires(NpcPermissions::canManageNpcs)
                 .executes(ctx -> executeSpawn(ctx, "NPC", null))
                 .then(Commands.argument("name", StringArgumentType.string())
                     .executes(ctx -> executeSpawn(ctx, StringArgumentType.getString(ctx, "name"), null))
@@ -844,5 +908,223 @@ public final class NpcCommands {
             true
         );
         return 1;
+    }
+
+    // ---- Builder Whitelist Commands (OP-only) ----
+
+    private int executeAllow(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String player = StringArgumentType.getString(ctx, "player");
+        if (NpcPermissions.allow(player)) {
+            source.sendSuccess(
+                () -> Component.literal("Added '" + player + "' to the NPCCraft builder whitelist.")
+                    .withStyle(ChatFormatting.GREEN),
+                true
+            );
+            return 1;
+        }
+        source.sendSuccess(
+            () -> Component.literal("'" + player + "' is already on the NPCCraft builder whitelist."),
+            false
+        );
+        return 0;
+    }
+
+    private int executeDisallow(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String player = StringArgumentType.getString(ctx, "player");
+        if (NpcPermissions.disallow(player)) {
+            source.sendSuccess(
+                () -> Component.literal("Removed '" + player + "' from the NPCCraft builder whitelist.")
+                    .withStyle(ChatFormatting.YELLOW),
+                true
+            );
+            return 1;
+        }
+        source.sendFailure(Component.literal("'" + player + "' was not on the NPCCraft builder whitelist."));
+        return 0;
+    }
+
+    private int executeWhitelist(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        List<String> allowed = NpcPermissions.listAllowed();
+        if (allowed.isEmpty()) {
+            source.sendSuccess(
+                () -> Component.literal("NPCCraft builder whitelist is empty (only server OPs have access)."),
+                false
+            );
+            return 0;
+        }
+        source.sendSuccess(
+            () -> Component.literal("NPCCraft whitelisted builders (" + allowed.size() + "): " + String.join(", ", allowed))
+                .withStyle(ChatFormatting.GOLD),
+            false
+        );
+        return allowed.size();
+    }
+
+    // ---- Clickable Dialogue Action Commands ----
+
+    private int executeActionAdd(CommandContext<CommandSourceStack> ctx, String type) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+        String label = StringArgumentType.getString(ctx, "label");
+        String value = StringArgumentType.getString(ctx, "value");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        if ("url".equals(type)) {
+            String cleaned = NpcSkinLibrary.stripQuotes(value);
+            if (!cleaned.startsWith("http://") && !cleaned.startsWith("https://")) {
+                source.sendFailure(Component.literal("URL actions must start with http:// or https://"));
+                return 0;
+            }
+        }
+
+        Entity npc = found.get();
+        int total = NpcManager.addAction(npc, label, type, value);
+        source.sendSuccess(
+            () -> Component.literal(
+                "Added [" + NpcSkinLibrary.stripQuotes(label) + "] (" + type + ") action #" + total
+                    + " to '" + NpcManager.getNpcName(npc) + "'."
+            ).withStyle(ChatFormatting.GREEN),
+            true
+        );
+        return 1;
+    }
+
+    private int executeActionList(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        String npcName = NpcManager.getNpcName(npc);
+        List<NpcManager.NpcAction> actions = NpcManager.getActions(npc);
+        if (actions.isEmpty()) {
+            source.sendSuccess(() -> Component.literal("'" + npcName + "' has no clickable actions."), false);
+            return 0;
+        }
+
+        source.sendSuccess(
+            () -> Component.literal("Clickable actions for '" + npcName + "' (" + actions.size() + "):").withStyle(ChatFormatting.GOLD),
+            false
+        );
+        for (int i = 0; i < actions.size(); i++) {
+            int num = i + 1;
+            NpcManager.NpcAction a = actions.get(i);
+            source.sendSuccess(
+                () -> Component.literal(" " + num + ". [" + a.label() + "] (" + a.type() + ") -> " + a.value()),
+                false
+            );
+        }
+        return actions.size();
+    }
+
+    private int executeActionRemove(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+        int index = IntegerArgumentType.getInteger(ctx, "index");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        Optional<NpcManager.NpcAction> removed = NpcManager.removeActionAt(npc, index);
+        if (removed.isEmpty()) {
+            source.sendFailure(Component.literal("No action #" + index + " on '" + NpcManager.getNpcName(npc) + "'."));
+            return 0;
+        }
+
+        source.sendSuccess(
+            () -> Component.literal("Removed action #" + index + " [" + removed.get().label() + "] from '" + NpcManager.getNpcName(npc) + "'.")
+                .withStyle(ChatFormatting.YELLOW),
+            true
+        );
+        return 1;
+    }
+
+    private int executeActionClear(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        NpcManager.clearActions(npc);
+        source.sendSuccess(
+            () -> Component.literal("Cleared all clickable actions for '" + NpcManager.getNpcName(npc) + "'.")
+                .withStyle(ChatFormatting.YELLOW),
+            true
+        );
+        return 1;
+    }
+
+    private int executeClick(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        if (!(source.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)) {
+            return 0;
+        }
+
+        String query = StringArgumentType.getString(ctx, "npc");
+        int index = IntegerArgumentType.getInteger(ctx, "index");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("That NPC is no longer nearby."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        if (player.distanceToSqr(npc) > 12.0 * 12.0) {
+            source.sendFailure(Component.literal("Move closer to '" + NpcManager.getNpcName(npc) + "' to interact."));
+            return 0;
+        }
+
+        List<NpcManager.NpcAction> actions = NpcManager.getActions(npc);
+        int idx = index - 1;
+        if (idx < 0 || idx >= actions.size()) {
+            return 0;
+        }
+
+        NpcManager.NpcAction action = actions.get(idx);
+        if ("reply".equalsIgnoreCase(action.type())) {
+            Component reply = Component.literal("[" + NpcManager.getNpcName(npc) + "] ")
+                .withStyle(ChatFormatting.GOLD)
+                .append(Component.literal(action.value()).withStyle(ChatFormatting.WHITE));
+            NpcEvents.sendChat(player, reply);
+            return 1;
+        }
+
+        if ("cmd".equalsIgnoreCase(action.type())) {
+            String cmd = action.value().replace("{player}", player.getScoreboardName()).trim();
+            if (cmd.startsWith("/")) {
+                cmd = cmd.substring(1);
+            }
+            var server = source.getServer();
+            server.getCommands().performPrefixedCommand(
+                server.createCommandSourceStack().withSuppressedOutput(),
+                cmd
+            );
+            return 1;
+        }
+
+        return 0;
     }
 }

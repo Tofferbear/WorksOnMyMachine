@@ -68,6 +68,12 @@ public final class NpcManager {
     private static final String KEY_DIALOGUE = "dialogue";
     private static final String KEY_DIALOGUES = "dialogues";
     private static final String KEY_DIALOGUE_MODE = "dialogue_mode";
+    private static final String KEY_ACTIONS = "actions";
+    private static final String KEY_ACTION_LABEL = "label";
+    private static final String KEY_ACTION_TYPE = "type";
+    private static final String KEY_ACTION_VALUE = "value";
+
+    public record NpcAction(String label, String type, String value) {}
     private static final String KEY_YAW = "yaw";
     private static final String KEY_PITCH = "pitch";
     private static final String KEY_SKIN_NAME = "skin_name";
@@ -220,6 +226,61 @@ public final class NpcManager {
 
     public static void clearDialogues(Entity entity) {
         saveDialogues(entity, List.of());
+    }
+
+    public static List<NpcAction> getActions(Entity entity) {
+        CompoundTag data = getNpcTag(entity);
+        ListTag list = data.getListOrEmpty(KEY_ACTIONS);
+        List<NpcAction> actions = new ArrayList<>();
+        for (int i = 0; i < list.size(); i++) {
+            CompoundTag tag = list.getCompoundOrEmpty(i);
+            String label = tag.getStringOr(KEY_ACTION_LABEL, "");
+            String type = tag.getStringOr(KEY_ACTION_TYPE, "");
+            String value = tag.getStringOr(KEY_ACTION_VALUE, "");
+            if (!label.isEmpty() && !type.isEmpty() && !value.isEmpty()) {
+                actions.add(new NpcAction(label, type, value));
+            }
+        }
+        return actions;
+    }
+
+    public static int addAction(Entity entity, String label, String type, String value) {
+        String cleanLabel = NpcSkinLibrary.stripQuotes(label);
+        String cleanType = type.trim().toLowerCase(Locale.ROOT);
+        String cleanValue = NpcSkinLibrary.stripQuotes(value);
+        List<NpcAction> actions = getActions(entity);
+        actions.add(new NpcAction(cleanLabel, cleanType, cleanValue));
+        saveActions(entity, actions);
+        return actions.size();
+    }
+
+    public static Optional<NpcAction> removeActionAt(Entity entity, int oneBasedIndex) {
+        List<NpcAction> actions = getActions(entity);
+        int idx = oneBasedIndex - 1;
+        if (idx < 0 || idx >= actions.size()) {
+            return Optional.empty();
+        }
+        NpcAction removed = actions.remove(idx);
+        saveActions(entity, actions);
+        return Optional.of(removed);
+    }
+
+    public static void clearActions(Entity entity) {
+        saveActions(entity, List.of());
+    }
+
+    private static void saveActions(Entity entity, List<NpcAction> actions) {
+        CompoundTag data = getOrCreateNpcTag(entity);
+        ListTag list = new ListTag();
+        for (NpcAction action : actions) {
+            CompoundTag tag = new CompoundTag();
+            tag.putString(KEY_ACTION_LABEL, action.label());
+            tag.putString(KEY_ACTION_TYPE, action.type());
+            tag.putString(KEY_ACTION_VALUE, action.value());
+            list.add(tag);
+        }
+        data.put(KEY_ACTIONS, list);
+        saveNpcTag(entity, data);
     }
 
     private static void saveDialogues(Entity entity, List<String> lines) {

@@ -49,6 +49,7 @@ public final class NpcRoamController {
     private static final double WALK_SPEED = 0.11; // Blocks per tick (~2.2 blocks/sec relaxed walk)
     private static final double ARRIVE_DIST_SQR = 0.04; // Within 0.2 blocks
     private static final double VIEW_RANGE_SQR = 64.0 * 64.0;
+    private static final double PLAYER_HALF_WIDTH = 0.32; // Slightly larger than player's 0.30 half-width to keep clear of walls
     private static final double MAX_STEP_UP = 1.05;
     private static final double MAX_STEP_DOWN = 1.1;
     private static final int MIN_PAUSE_TICKS = 40;  // 2 seconds
@@ -275,21 +276,36 @@ public final class NpcRoamController {
 
         double nextX = curX + stepX;
         double nextZ = curZ + stepZ;
-        int nextBlockX = Mth.floor(nextX);
-        int curBlockY = Mth.floor(curY);
-        int nextBlockZ = Mth.floor(nextZ);
 
-        // Find the best valid surface Y near current Y (supports slabs, stairs, and 1-block steps)
-        OptionalDouble nextSurfaceY = findBestStepSurfaceY(level, bounds, nextBlockX, curBlockY, nextBlockZ, curY);
+        // Try full step first, then slide along X or Z if brushing a wall corner, while keeping full player footprint clear
+        OptionalDouble nextSurfaceY = tryStepWithFootprint(level, bounds, nextX, nextZ, curY);
+        if (nextSurfaceY.isEmpty() && Math.abs(stepX) > 1e-4 && Math.abs(stepZ) > 1e-4) {
+            OptionalDouble slideX = tryStepWithFootprint(level, bounds, nextX, curZ, curY);
+            if (slideX.isPresent()) {
+                nextZ = curZ;
+                stepZ = 0.0;
+                nextSurfaceY = slideX;
+            } else {
+                OptionalDouble slideZ = tryStepWithFootprint(level, bounds, curX, nextZ, curY);
+                if (slideZ.isPresent()) {
+                    nextX = curX;
+                    stepX = 0.0;
+                    nextSurfaceY = slideZ;
+                }
+            }
+        }
+
         if (nextSurfaceY.isEmpty()) {
-            // Obstacle or boundary hit — stop and pick a new destination after a short pause
+            // Wall or boundary hit — stop cleanly and pick a new open destination
             finishMove(level, anchor, state);
             return;
         }
 
+        int nextBlockX = Mth.floor(nextX);
+        int nextBlockZ = Mth.floor(nextZ);
         double nextY = nextSurfaceY.getAsDouble();
         double stepY = nextY - curY;
-        float yaw = (float) (Math.atan2(-dx, dz) * (180.0 / Math.PI));
+        float yaw = (float) (Math.atan2(-stepX, stepZ) * (180.0 / Math.PI));
 
         // Open any wooden door or fence gate we are stepping into
         int nextFeetY = Mth.floor(nextY);
@@ -331,6 +347,56 @@ public final class NpcRoamController {
                 viewer.connection.send(headPacket);
             }
         }
+    }
+
+    private static OptionalDouble tryStepWithFootprint(
+        ServerLevel level,
+        RoamBounds bounds,
+        double nextX,
+        double nextZ,
+        double curY
+    ) {
+        int nextBlockX = Mth.floor(nextX);
+        int curBlockY = Mth.floor(curY);
+        int nextBlockZ = Mth.floor(nextZ);
+
+        OptionalDouble surfaceOpt = findBestStepSurfaceY(level, bounds, nextBlockX, curBlockY, nextBlockZ, curY);
+        if (surfaceOpt.isEmpty()) {
+            return OptionalDouble.empty();
+        }
+
+        double nextY = surfaceOpt.getAsDouble();
+        if (!isFootprintClear(level, nextX, nextY, nextZ)) {
+            return OptionalDouble.empty();
+        }
+        return surfaceOpt;
+    }
+
+    /**
+     * Checks all 4 corners of the NPC's horizontal player bounding box against solid walls
+     * (at feet and head height) so the NPC never clips halfway into walls or fences.
+     */
+    private static boolean isFootprintClear(ServerLevel level, double x, double y, double z) {
+        // Sample slightly above standing surface so slabs/carpets beneath feet aren't treated as walls
+        int feetY = Mth.floor(y + 0.15);
+        int headY = Mth.floor(y + 1.55);
+
+        double[] offsets = { -PLAYER_HALF_WIDTH, PLAYER_HALF_WIDTH };
+        for (double ox : offsets) {
+            for (double oz : offsets) {
+                int bx = Mth.floor(x + ox);
+                int bz = Mth.floor(z + oz);
+                BlockPos feetPos = new BlockPos(bx, feetY, bz);
+                BlockPos headPos = new BlockPos(bx, headY, bz);
+                if (!level.isLoaded(feetPos)) {
+                    return false;
+                }
+                if (!isPassableOrOpenable(level, feetPos) || !isPassableOrOpenable(level, headPos)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static OptionalDouble findBestStepSurfaceY(

@@ -3,6 +3,7 @@ package com.toffsoft.npccraft;
 import com.mojang.logging.LogUtils;
 import com.toffsoft.npccraft.npc.NpcCommands;
 import com.toffsoft.npccraft.npc.NpcEvents;
+import com.toffsoft.npccraft.npc.NpcPermissions;
 import com.toffsoft.npccraft.npc.NpcRegistry;
 import com.toffsoft.npccraft.npc.NpcSkinLibrary;
 //? if <26.3 {
@@ -51,5 +52,6 @@ public class NPCCraft {
         LOGGER.info("NPC Craft (server-side) version: {} starting...", getModVersion());
         NpcSkinLibrary.load();
         NpcRegistry.load();
+        NpcPermissions.load();
     }
 }
