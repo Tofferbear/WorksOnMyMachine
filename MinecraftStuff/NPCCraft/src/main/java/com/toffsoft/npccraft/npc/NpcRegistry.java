@@ -20,7 +20,9 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.fml.loading.FMLPaths;
 import org.slf4j.Logger;
 
@@ -68,6 +70,30 @@ public final class NpcRegistry {
         }
     }
 
+    public static final class PendingTeleport {
+        public double x;
+        public double y;
+        public double z;
+        public float yRot;
+        public float xRot;
+        public int forcedChunkX;
+        public int forcedChunkZ;
+        public boolean hasForcedChunk;
+
+        public PendingTeleport() {}
+
+        public PendingTeleport(double x, double y, double z, float yRot, float xRot, int chunkX, int chunkZ, boolean forced) {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.yRot = yRot;
+            this.xRot = xRot;
+            this.forcedChunkX = chunkX;
+            this.forcedChunkZ = chunkZ;
+            this.hasForcedChunk = forced;
+        }
+    }
+
     public static final class NpcEntry {
         public String uuid;
         public String id;
@@ -77,6 +103,7 @@ public final class NpcRegistry {
         public int y;
         public int z;
         @Nullable public PendingRoam pendingRoam;
+        @Nullable public PendingTeleport pendingTeleport;
 
         public UUID getUuid() {
             return UUID.fromString(uuid);
@@ -197,6 +224,26 @@ public final class NpcRegistry {
         }
     }
 
+    public static void queuePendingTeleport(
+        ServerLevel level,
+        UUID uuid,
+        Vec3 destPos,
+        float yRot,
+        float xRot
+    ) {
+        NpcEntry entry = ENTRIES.get(uuid);
+        if (entry == null) {
+            return;
+        }
+        int chunkX = entry.x >> 4;
+        int chunkZ = entry.z >> 4;
+        boolean forcedByUs = level.setChunkForced(chunkX, chunkZ, true);
+        entry.pendingTeleport = new PendingTeleport(
+            destPos.x, destPos.y, destPos.z, yRot, xRot, chunkX, chunkZ, forcedByUs
+        );
+        saveToDisk();
+    }
+
     public static void applyPendingUpdatesIfAny(Entity anchor) {
         if (!NpcManager.isNpc(anchor)) {
             return;
@@ -204,24 +251,42 @@ public final class NpcRegistry {
         registerOrUpdate(anchor);
 
         NpcEntry entry = ENTRIES.get(anchor.getUUID());
-        if (entry == null || entry.pendingRoam == null) {
+        if (entry == null) {
             return;
         }
 
-        PendingRoam pending = entry.pendingRoam;
-        entry.pendingRoam = null;
-        if (pending.clear) {
-            NpcRoamController.clearRoamArea(anchor);
-            LOGGER.info("Applied queued roam clear to NPC '{}'", entry.name);
-        } else {
-            NpcRoamController.setRoamArea(
-                anchor,
-                new BlockPos(pending.minX, pending.minY, pending.minZ),
-                new BlockPos(pending.maxX, pending.maxY, pending.maxZ)
-            );
-            LOGGER.info("Applied queued roam area to NPC '{}'", entry.name);
+        boolean dirty = false;
+        if (entry.pendingRoam != null) {
+            PendingRoam pending = entry.pendingRoam;
+            entry.pendingRoam = null;
+            if (pending.clear) {
+                NpcRoamController.clearRoamArea(anchor);
+                LOGGER.info("Applied queued roam clear to NPC '{}'", entry.name);
+            } else {
+                NpcRoamController.setRoamArea(
+                    anchor,
+                    new BlockPos(pending.minX, pending.minY, pending.minZ),
+                    new BlockPos(pending.maxX, pending.maxY, pending.maxZ)
+                );
+                LOGGER.info("Applied queued roam area to NPC '{}'", entry.name);
+            }
+            dirty = true;
         }
-        saveToDisk();
+
+        if (entry.pendingTeleport != null && anchor.level() instanceof ServerLevel serverLevel) {
+            PendingTeleport tp = entry.pendingTeleport;
+            entry.pendingTeleport = null;
+            NpcManager.moveNpc(serverLevel, anchor, new Vec3(tp.x, tp.y, tp.z), tp.yRot, tp.xRot);
+            if (tp.hasForcedChunk) {
+                serverLevel.setChunkForced(tp.forcedChunkX, tp.forcedChunkZ, false);
+            }
+            LOGGER.info("Applied queued teleport for NPC '{}' to ({}, {}, {})", entry.name, tp.x, tp.y, tp.z);
+            dirty = true;
+        }
+
+        if (dirty) {
+            saveToDisk();
+        }
     }
 
     private static synchronized void saveToDisk() {

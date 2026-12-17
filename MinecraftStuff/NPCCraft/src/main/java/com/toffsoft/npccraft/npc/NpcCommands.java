@@ -137,6 +137,16 @@ public final class NpcCommands {
                         .executes(this::executeMove)
                     )
                 )
+                .then(Commands.literal("tp")
+                    .then(Commands.argument("npc", StringArgumentType.string())
+                        .executes(this::executeMove)
+                    )
+                )
+                .then(Commands.literal("summon")
+                    .then(Commands.argument("npc", StringArgumentType.string())
+                        .executes(this::executeMove)
+                    )
+                )
                 .then(Commands.literal("roam")
                     .then(Commands.argument("npc", StringArgumentType.string())
                         .then(Commands.literal("pos1")
@@ -572,19 +582,55 @@ public final class NpcCommands {
 
     private int executeMove(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
+        ServerLevel level = source.getLevel();
         String query = StringArgumentType.getString(ctx, "npc");
+        Vec3 destPos = source.getPosition();
+        Vec2 rot = source.getRotation();
 
-        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
-        if (found.isEmpty()) {
-            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+        Optional<Entity> found = NpcManager.findNpc(level, query);
+        if (found.isPresent()) {
+            Entity npc = found.get();
+            NpcManager.moveNpc(level, npc, destPos, rot.y, rot.x);
+            source.sendSuccess(
+                () -> Component.literal("Teleported NPC '" + NpcManager.getNpcName(npc) + "' to your position.")
+                    .withStyle(ChatFormatting.GREEN),
+                true
+            );
+            return 1;
+        }
+
+        // Fallback: NPC is in an unloaded chunk — look up in NpcRegistry and pull it in
+        Optional<NpcRegistry.NpcEntry> entryOpt = NpcRegistry.findEntry(query);
+        if (entryOpt.isEmpty()) {
+            source.sendFailure(Component.literal("No NPC matching '" + query + "'."));
             return 0;
         }
 
-        Entity npc = found.get();
-        Vec2 rot = source.getRotation();
-        NpcManager.moveNpc(source.getLevel(), npc, source.getPosition(), rot.y, rot.x);
+        NpcRegistry.NpcEntry entry = entryOpt.get();
+        String currentDim = level.dimension().location().toString();
+        if (entry.dimension != null && !entry.dimension.equals(currentDim)) {
+            source.sendFailure(
+                Component.literal("NPC '" + entry.name + "' is in dimension " + entry.dimension + " (not " + currentDim + ").")
+            );
+            return 0;
+        }
+
+        // Check if already retrievable by UUID after touching the chunk, otherwise queue + force-load briefly
+        Entity byUuid = level.getEntity(entry.getUuid());
+        if (byUuid != null && NpcManager.isNpc(byUuid)) {
+            NpcManager.moveNpc(level, byUuid, destPos, rot.y, rot.x);
+            source.sendSuccess(
+                () -> Component.literal("Teleported NPC '" + entry.name + "' to your position.")
+                    .withStyle(ChatFormatting.GREEN),
+                true
+            );
+            return 1;
+        }
+
+        NpcRegistry.queuePendingTeleport(level, entry.getUuid(), destPos, rot.y, rot.x);
         source.sendSuccess(
-            () -> Component.literal("Moved NPC '" + NpcManager.getNpcName(npc) + "' to your position."),
+            () -> Component.literal("Summoning '" + entry.name + "' from unloaded chunk [" + entry.x + ", " + entry.y + ", " + entry.z + "]...")
+                .withStyle(ChatFormatting.AQUA),
             true
         );
         return 1;

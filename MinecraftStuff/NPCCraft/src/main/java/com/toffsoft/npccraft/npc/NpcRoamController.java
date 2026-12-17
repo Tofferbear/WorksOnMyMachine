@@ -95,6 +95,15 @@ public final class NpcRoamController {
         PENDING_POS2.remove(anchorUuid);
     }
 
+    public static void resetTarget(UUID anchorUuid) {
+        RoamState state = STATES.get(anchorUuid);
+        if (state != null) {
+            state.targetPos = null;
+            state.moveTicks = 0;
+            state.pauseTicks = MIN_PAUSE_TICKS;
+        }
+    }
+
     /**
      * Records corner 1 for an NPC by UUID (works even if the NPC's chunk is currently unloaded).
      * If corner 2 is already set, returns the completed {@link RoamBounds}.

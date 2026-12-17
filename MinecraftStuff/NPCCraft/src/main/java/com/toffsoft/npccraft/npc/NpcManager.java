@@ -468,6 +468,9 @@ public final class NpcManager {
         data.putFloat(KEY_PITCH, xRot);
         persistent.put(NBT_ROOT, data);
 
+        NpcRoamController.resetTarget(anchor.getUUID());
+        NpcRegistry.registerOrUpdate(anchor);
+
         if (isPlayerNpc(anchor)) {
             ServerPlayer fakePlayer = getOrCreateFakePlayer(level, anchor);
             syncFakeTransformFromAnchor(fakePlayer, anchor);
