@@ -19,7 +19,7 @@ import net.minecraft.world.entity.Interaction;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.RegisterCommandsEvent;
-//? if >=1.21.8 {
+//? if >=1.21.6 {
 /*import net.minecraftforge.eventbus.api.listener.SubscribeEvent;*/
 //?} else {
 import net.minecraftforge.eventbus.api.SubscribeEvent;

@@ -13,7 +13,7 @@ import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
-//? if >=1.21.8 {
+//? if >=1.21.6 {
 /*import net.minecraftforge.eventbus.api.listener.SubscribeEvent;*/
 //?} else {
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -43,7 +43,7 @@ public final class NpcEvents {
         }
     }
 
-    //? if >=1.21.8 {
+    //? if >=1.21.6 {
     /*@SubscribeEvent
     public boolean onEntityInteract(PlayerInteractEvent.EntityInteract event) {
         if (event.getLevel().isClientSide()) {
@@ -99,14 +99,14 @@ public final class NpcEvents {
     }
     //?}
 
-    //? if >=1.21.10 {
+    //? if >=1.21.9 {
     /*@SubscribeEvent
     public void onLevelTick(TickEvent.LevelTickEvent.Post event) {
         if (event.level() instanceof ServerLevel serverLevel) {
             NpcRoamController.tickLevel(serverLevel);
         }
     }*/
-    //?} else if >=1.21.8 {
+    //?} else if >=1.21.6 {
     /*@SubscribeEvent
     public void onLevelTick(TickEvent.LevelTickEvent.Post event) {
         if (event.level instanceof ServerLevel serverLevel) {

@@ -240,7 +240,7 @@ public final class NpcManager {
         }
 
         // Configure player-sized hitbox (0.6 x 1.8) and response=true via vanilla NBT load
-        //? if >=1.21.8 {
+        //? if >=1.21.6 {
         /*CompoundTag anchorNbt = new CompoundTag();
         anchorNbt.putFloat("width", 0.6F);
         anchorNbt.putFloat("height", 1.8F);
@@ -560,7 +560,7 @@ public final class NpcManager {
         CompoundTag data = getNpcTag(anchor);
         String skinValue = data.getStringOr(KEY_SKIN_VALUE, "");
 
-        //? if >=1.21.10 {
+        //? if >=1.21.9 {
         /*com.google.common.collect.LinkedHashMultimap<String, Property> props =
             com.google.common.collect.LinkedHashMultimap.create();
         if (!skinValue.isEmpty()) {
@@ -610,7 +610,7 @@ public final class NpcManager {
     }
 
     private static Optional<Property> fetchSkinProperty(MinecraftServer server, String username) {
-        //? if >=1.21.10 {
+        //? if >=1.21.9 {
         /*var cached = server.services().nameToIdCache().get(username);
         if (cached.isEmpty()) {
             LOGGER.warn("Could not resolve Minecraft username '{}' for NPC skin", username);
