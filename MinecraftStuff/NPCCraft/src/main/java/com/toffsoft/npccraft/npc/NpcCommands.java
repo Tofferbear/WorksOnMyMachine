@@ -33,7 +33,11 @@ public final class NpcCommands {
 
         dispatcher.register(
             Commands.literal("npc")
+                //? if >=1.21.11 {
+                /*.requires(source -> source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))*/
+                //?} else {
                 .requires(source -> source.hasPermission(2))
+                //?}
                 .then(Commands.literal("spawn")
                     .then(Commands.argument("name", StringArgumentType.string())
                         .executes(ctx -> executeSpawn(
@@ -187,7 +191,11 @@ public final class NpcCommands {
         // Shorthand command preserved from initial prototype
         dispatcher.register(
             Commands.literal("spawnnpc")
+                //? if >=1.21.11 {
+                /*.requires(source -> source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))*/
+                //?} else {
                 .requires(source -> source.hasPermission(2))
+                //?}
                 .executes(ctx -> executeSpawn(ctx, "NPC", null))
                 .then(Commands.argument("name", StringArgumentType.string())
                     .executes(ctx -> executeSpawn(ctx, StringArgumentType.getString(ctx, "name"), null))
@@ -396,7 +404,11 @@ public final class NpcCommands {
         }
 
         // Also include known NPCs from NpcRegistry whose chunks are currently unloaded
+        //? if >=1.21.11 {
+        /*String currentDim = level.dimension().identifier().toString();*/
+        //?} else {
         String currentDim = level.dimension().location().toString();
+        //?}
         for (NpcRegistry.NpcEntry entry : NpcRegistry.listEntries()) {
             if (seenUuids.contains(entry.getUuid())) {
                 continue;
@@ -611,7 +623,11 @@ public final class NpcCommands {
         }
 
         NpcRegistry.NpcEntry entry = entryOpt.get();
+        //? if >=1.21.11 {
+        /*String currentDim = level.dimension().identifier().toString();*/
+        //?} else {
         String currentDim = level.dimension().location().toString();
+        //?}
         if (entry.dimension != null && !entry.dimension.equals(currentDim)) {
             source.sendFailure(
                 Component.literal("NPC '" + entry.name + "' is in dimension " + entry.dimension + " (not " + currentDim + ").")

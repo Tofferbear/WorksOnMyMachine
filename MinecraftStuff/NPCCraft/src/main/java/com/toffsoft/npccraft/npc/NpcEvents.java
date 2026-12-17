@@ -43,7 +43,34 @@ public final class NpcEvents {
         }
     }
 
-    //? if >=1.21.6 {
+    //? if >=26.1 {
+    /*@SubscribeEvent
+    public boolean onEntityInteract(PlayerInteractEvent.EntityInteractSpecific event) {
+        if (event.getLevel().isClientSide()) {
+            return false;
+        }
+        if (event.getHand() != InteractionHand.MAIN_HAND) {
+            return false;
+        }
+
+        Entity target = event.getTarget();
+        if (!NpcManager.isNpc(target)) {
+            return false;
+        }
+
+        event.setCancellationResult(InteractionResult.SUCCESS);
+
+        Player player = event.getEntity();
+        String npcName = NpcManager.getNpcName(target);
+        String dialogue = NpcManager.getNextDialogue(target, player.getUUID());
+
+        Component message = Component.literal("[" + npcName + "] ")
+            .withStyle(ChatFormatting.GOLD)
+            .append(Component.literal(dialogue).withStyle(ChatFormatting.WHITE));
+        player.sendSystemMessage(message);
+        return true;
+    }*/
+    //?} else if >=1.21.6 {
     /*@SubscribeEvent
     public boolean onEntityInteract(PlayerInteractEvent.EntityInteract event) {
         if (event.getLevel().isClientSide()) {

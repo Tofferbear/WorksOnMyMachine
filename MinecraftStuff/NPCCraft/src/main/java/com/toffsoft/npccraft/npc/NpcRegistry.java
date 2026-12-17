@@ -160,7 +160,11 @@ public final class NpcRegistry {
         UUID uuid = anchor.getUUID();
         String id = NpcManager.getNpcId(anchor);
         String name = NpcManager.getNpcName(anchor);
+        //? if >=1.21.11 {
+        /*String dim = anchor.level().dimension().identifier().toString();*/
+        //?} else {
         String dim = anchor.level().dimension().location().toString();
+        //?}
         BlockPos pos = anchor.blockPosition();
 
         NpcEntry existing = ENTRIES.get(uuid);

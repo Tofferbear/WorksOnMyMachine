@@ -2,7 +2,11 @@ package com.toffsoft.npccraft.npc;
 
 import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.properties.Property;
+//? if >=26.3 {
+/*import com.mojang.authlib.services.ProfileResult;*/
+//?} else {
 import com.mojang.authlib.yggdrasil.ProfileResult;
+//?}
 import com.mojang.logging.LogUtils;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -98,7 +102,11 @@ public final class NpcManager {
     }
 
     public static boolean isNpc(@Nullable Entity entity) {
+        //? if >=26.1 {
+        /*return entity != null && entity.entityTags().contains(NPC_ENTITY_TAG);*/
+        //?} else {
         return entity != null && entity.getTags().contains(NPC_ENTITY_TAG);
+        //?}
     }
 
     public static boolean isPlayerNpc(@Nullable Entity entity) {
@@ -233,7 +241,11 @@ public final class NpcManager {
         String displayName,
         @Nullable String skinUsername
     ) {
+        //? if >=26.2 {
+        /*Interaction anchor = net.minecraft.world.entity.EntityTypes.INTERACTION.create(level, EntitySpawnReason.COMMAND);*/
+        //?} else {
         Interaction anchor = EntityType.INTERACTION.create(level, EntitySpawnReason.COMMAND);
+        //?}
         if (anchor == null) {
             LOGGER.warn("Failed to create Interaction anchor for NPC '{}' at {}", displayName, pos);
             return Optional.empty();
@@ -416,7 +428,11 @@ public final class NpcManager {
             fakePlayer.getZ(),
             fakePlayer.getXRot(),
             fakePlayer.getYRot(),
+            //? if >=26.2 {
+            /*net.minecraft.world.entity.EntityTypes.PLAYER,*/
+            //?} else {
             EntityType.PLAYER,
+            //?}
             0,
             Vec3.ZERO,
             fakePlayer.getYHeadRot()

@@ -310,15 +310,20 @@ public final class NpcRoamController {
         fakePlayer.setYHeadRot(yaw);
         fakePlayer.setYBodyRot(yaw);
 
+        byte yRotByte = (byte) Mth.floor(yaw * 256.0F / 360.0F);
+        ClientboundRotateHeadPacket headPacket = new ClientboundRotateHeadPacket(fakePlayer, yRotByte);
+
+        //? if >=26.3 {
+        /*ClientboundEntityPositionSyncPacket movePacket = ClientboundEntityPositionSyncPacket.of(fakePlayer);*/
+        //?} else {
         short xa = (short) Mth.clamp(Math.round(stepX * 4096.0), Short.MIN_VALUE, Short.MAX_VALUE);
         short ya = (short) Mth.clamp(Math.round(stepY * 4096.0), Short.MIN_VALUE, Short.MAX_VALUE);
         short za = (short) Mth.clamp(Math.round(stepZ * 4096.0), Short.MIN_VALUE, Short.MAX_VALUE);
-        byte yRotByte = (byte) Mth.floor(yaw * 256.0F / 360.0F);
 
         ClientboundMoveEntityPacket.PosRot movePacket = new ClientboundMoveEntityPacket.PosRot(
             fakePlayer.getId(), xa, ya, za, yRotByte, (byte) 0, true
         );
-        ClientboundRotateHeadPacket headPacket = new ClientboundRotateHeadPacket(fakePlayer, yRotByte);
+        //?}
 
         for (ServerPlayer viewer : level.players()) {
             if (viewer.distanceToSqr(anchor) <= VIEW_RANGE_SQR) {
