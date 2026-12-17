@@ -329,22 +329,19 @@ public final class NpcCommands {
 
     private int executeList(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
-        List<Entity> npcs = NpcManager.listNpcs(source.getLevel());
-        if (npcs.isEmpty()) {
-            source.sendSuccess(() -> Component.literal("No loaded NPCs in this dimension."), false);
-            return 0;
-        }
+        ServerLevel level = source.getLevel();
+        List<Entity> loadedNpcs = NpcManager.listNpcs(level);
+        java.util.Set<java.util.UUID> seenUuids = new java.util.HashSet<>();
 
-        source.sendSuccess(
-            () -> Component.literal("Loaded NPCs (" + npcs.size() + "):").withStyle(ChatFormatting.GOLD),
-            false
-        );
-        for (Entity npc : npcs) {
+        List<String> lines = new java.util.ArrayList<>();
+        for (Entity npc : loadedNpcs) {
+            seenUuids.add(npc.getUUID());
+            NpcRegistry.registerOrUpdate(npc);
             BlockPos pos = npc.blockPosition();
             String roamInfo = NpcRoamController.getRoamBounds(npc)
                 .map(b -> " [roam: " + b.format() + "]")
                 .orElse(" [stationary]");
-            String line = String.format(
+            lines.add(String.format(
                 " - %s (id: %s) @ [%d, %d, %d]%s",
                 NpcManager.getNpcName(npc),
                 NpcManager.getNpcId(npc),
@@ -352,10 +349,52 @@ public final class NpcCommands {
                 pos.getY(),
                 pos.getZ(),
                 roamInfo
-            );
+            ));
+        }
+
+        // Also include known NPCs from NpcRegistry whose chunks are currently unloaded
+        String currentDim = level.dimension().location().toString();
+        for (NpcRegistry.NpcEntry entry : NpcRegistry.listEntries()) {
+            if (seenUuids.contains(entry.getUuid())) {
+                continue;
+            }
+            if (entry.dimension != null && !entry.dimension.equals(currentDim)) {
+                continue;
+            }
+            String pendingInfo = "";
+            if (entry.pendingRoam != null) {
+                pendingInfo = entry.pendingRoam.clear
+                    ? " [queued: stationary]"
+                    : String.format(
+                        " [queued roam: [%d, %d, %d] to [%d, %d, %d]]",
+                        entry.pendingRoam.minX, entry.pendingRoam.minY, entry.pendingRoam.minZ,
+                        entry.pendingRoam.maxX, entry.pendingRoam.maxY, entry.pendingRoam.maxZ
+                    );
+            }
+            lines.add(String.format(
+                " - %s (id: %s) @ [%d, %d, %d] [unloaded]%s",
+                entry.name,
+                entry.id,
+                entry.x,
+                entry.y,
+                entry.z,
+                pendingInfo
+            ));
+        }
+
+        if (lines.isEmpty()) {
+            source.sendSuccess(() -> Component.literal("No NPCs registered in this dimension."), false);
+            return 0;
+        }
+
+        source.sendSuccess(
+            () -> Component.literal("NPCs (" + lines.size() + "):").withStyle(ChatFormatting.GOLD),
+            false
+        );
+        for (String line : lines) {
             source.sendSuccess(() -> Component.literal(line), false);
         }
-        return npcs.size();
+        return lines.size();
     }
 
     private int executeDialogue(CommandContext<CommandSourceStack> ctx) {
