@@ -1,5 +1,8 @@
 # NPC Craft Changelog
 
+## 1.2.2
+- Fixed roaming NPCs getting stuck in tight corners if their bounding box was already touching a wall (added automatic un-wedge / corner-escape logic and tuned player half-width to `0.28` for narrow 1-block paths and doorways)
+
 ## 1.2.1
 - Added built-in fetch quest system (no datapacks required!) via `/npc quest <npc> set "<title>" <need_item> <need_count> <reward_item> <reward_count> [repeatable]`
 - Players see clickable `[Accept Quest]`, live inventory progress, and `[Complete Quest]` buttons when right-clicking quest NPCs, with automatic item turn-in, reward delivery, level-up chime, and per-player persistence in `config/npccraft/quests.json`

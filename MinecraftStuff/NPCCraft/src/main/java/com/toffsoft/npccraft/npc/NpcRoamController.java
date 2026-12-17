@@ -49,7 +49,7 @@ public final class NpcRoamController {
     private static final double WALK_SPEED = 0.11; // Blocks per tick (~2.2 blocks/sec relaxed walk)
     private static final double ARRIVE_DIST_SQR = 0.04; // Within 0.2 blocks
     private static final double VIEW_RANGE_SQR = 64.0 * 64.0;
-    private static final double PLAYER_HALF_WIDTH = 0.32; // Slightly larger than player's 0.30 half-width to keep clear of walls
+    private static final double PLAYER_HALF_WIDTH = 0.28; // Keeps clear of walls while fitting comfortably through 1-block doorways/paths
     private static final double MAX_STEP_UP = 1.05;
     private static final double MAX_STEP_DOWN = 1.1;
     private static final int MIN_PAUSE_TICKS = 40;  // 2 seconds
@@ -260,6 +260,10 @@ public final class NpcRoamController {
         double curY = anchor.getY();
         double curZ = anchor.getZ();
 
+        // If the NPC is currently touching/clipped into a wall corner (e.g. spawned next to a block),
+        // gently nudge it toward the center of its current block first so it can walk out cleanly.
+        boolean currentlyClipped = !isFootprintClear(level, curX, curY, curZ);
+
         double dx = state.targetPos.x - curX;
         double dz = state.targetPos.z - curZ;
         double horizDistSqr = dx * dx + dz * dz;
@@ -277,21 +281,38 @@ public final class NpcRoamController {
         double nextX = curX + stepX;
         double nextZ = curZ + stepZ;
 
-        // Try full step first, then slide along X or Z if brushing a wall corner, while keeping full player footprint clear
-        OptionalDouble nextSurfaceY = tryStepWithFootprint(level, bounds, nextX, nextZ, curY);
+        // Try full step first, then slide along X or Z if brushing a wall corner
+        OptionalDouble nextSurfaceY = tryStepWithFootprint(level, bounds, curX, curZ, nextX, nextZ, curY, currentlyClipped);
         if (nextSurfaceY.isEmpty() && Math.abs(stepX) > 1e-4 && Math.abs(stepZ) > 1e-4) {
-            OptionalDouble slideX = tryStepWithFootprint(level, bounds, nextX, curZ, curY);
+            OptionalDouble slideX = tryStepWithFootprint(level, bounds, curX, curZ, nextX, curZ, curY, currentlyClipped);
             if (slideX.isPresent()) {
                 nextZ = curZ;
                 stepZ = 0.0;
                 nextSurfaceY = slideX;
             } else {
-                OptionalDouble slideZ = tryStepWithFootprint(level, bounds, curX, nextZ, curY);
+                OptionalDouble slideZ = tryStepWithFootprint(level, bounds, curX, curZ, curX, nextZ, curY, currentlyClipped);
                 if (slideZ.isPresent()) {
                     nextX = curX;
                     stepX = 0.0;
                     nextSurfaceY = slideZ;
                 }
+            }
+        }
+
+        // Last-resort un-wedge: if still clipped and blocked, step directly toward the center of the current block
+        if (nextSurfaceY.isEmpty() && currentlyClipped) {
+            double centerX = Mth.floor(curX) + 0.5;
+            double centerZ = Mth.floor(curZ) + 0.5;
+            double cdx = centerX - curX;
+            double cdz = centerZ - curZ;
+            double cdist = Math.sqrt(cdx * cdx + cdz * cdz);
+            if (cdist > 0.02) {
+                double cstep = Math.min(WALK_SPEED, cdist);
+                stepX = (cdx / cdist) * cstep;
+                stepZ = (cdz / cdist) * cstep;
+                nextX = curX + stepX;
+                nextZ = curZ + stepZ;
+                nextSurfaceY = findBestStepSurfaceY(level, bounds, Mth.floor(nextX), Mth.floor(curY), Mth.floor(nextZ), curY);
             }
         }
 
@@ -352,9 +373,12 @@ public final class NpcRoamController {
     private static OptionalDouble tryStepWithFootprint(
         ServerLevel level,
         RoamBounds bounds,
+        double curX,
+        double curZ,
         double nextX,
         double nextZ,
-        double curY
+        double curY,
+        boolean currentlyClipped
     ) {
         int nextBlockX = Mth.floor(nextX);
         int curBlockY = Mth.floor(curY);
@@ -366,10 +390,27 @@ public final class NpcRoamController {
         }
 
         double nextY = surfaceOpt.getAsDouble();
-        if (!isFootprintClear(level, nextX, nextY, nextZ)) {
-            return OptionalDouble.empty();
+        if (isFootprintClear(level, nextX, nextY, nextZ)) {
+            return surfaceOpt;
         }
-        return surfaceOpt;
+
+        // If the NPC was already clipped into a corner, allow steps that reduce blocked footprint corners
+        // or move closer to the open center of the target block so it can walk out cleanly.
+        if (currentlyClipped) {
+            int curBlocked = countBlockedFootprintCorners(level, curX, curY, curZ);
+            int nextBlocked = countBlockedFootprintCorners(level, nextX, nextY, nextZ);
+            if (nextBlocked < curBlocked) {
+                return surfaceOpt;
+            }
+            double centerX = nextBlockX + 0.5;
+            double centerZ = nextBlockZ + 0.5;
+            double curDistToCenter = (curX - centerX) * (curX - centerX) + (curZ - centerZ) * (curZ - centerZ);
+            double nextDistToCenter = (nextX - centerX) * (nextX - centerX) + (nextZ - centerZ) * (nextZ - centerZ);
+            if (nextBlocked <= curBlocked && nextDistToCenter < curDistToCenter) {
+                return surfaceOpt;
+            }
+        }
+        return OptionalDouble.empty();
     }
 
     /**
@@ -377,9 +418,14 @@ public final class NpcRoamController {
      * (at feet and head height) so the NPC never clips halfway into walls or fences.
      */
     private static boolean isFootprintClear(ServerLevel level, double x, double y, double z) {
+        return countBlockedFootprintCorners(level, x, y, z) == 0;
+    }
+
+    private static int countBlockedFootprintCorners(ServerLevel level, double x, double y, double z) {
         // Sample slightly above standing surface so slabs/carpets beneath feet aren't treated as walls
         int feetY = Mth.floor(y + 0.15);
         int headY = Mth.floor(y + 1.55);
+        int blocked = 0;
 
         double[] offsets = { -PLAYER_HALF_WIDTH, PLAYER_HALF_WIDTH };
         for (double ox : offsets) {
@@ -388,15 +434,14 @@ public final class NpcRoamController {
                 int bz = Mth.floor(z + oz);
                 BlockPos feetPos = new BlockPos(bx, feetY, bz);
                 BlockPos headPos = new BlockPos(bx, headY, bz);
-                if (!level.isLoaded(feetPos)) {
-                    return false;
-                }
-                if (!isPassableOrOpenable(level, feetPos) || !isPassableOrOpenable(level, headPos)) {
-                    return false;
+                if (!level.isLoaded(feetPos)
+                    || !isPassableOrOpenable(level, feetPos)
+                    || !isPassableOrOpenable(level, headPos)) {
+                    blocked++;
                 }
             }
         }
-        return true;
+        return blocked;
     }
 
     private static OptionalDouble findBestStepSurfaceY(
