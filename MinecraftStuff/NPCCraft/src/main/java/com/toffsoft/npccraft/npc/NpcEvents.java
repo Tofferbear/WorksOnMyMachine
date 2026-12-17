@@ -9,6 +9,7 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
@@ -17,8 +18,16 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 public final class NpcEvents {
 
     @SubscribeEvent
+    public void onEntityJoinLevel(EntityJoinLevelEvent event) {
+        if (!event.getLevel().isClientSide() && NpcManager.isNpc(event.getEntity())) {
+            NpcRegistry.applyPendingUpdatesIfAny(event.getEntity());
+        }
+    }
+
+    @SubscribeEvent
     public void onStartTracking(PlayerEvent.StartTracking event) {
         if (event.getEntity() instanceof ServerPlayer viewer && NpcManager.isPlayerNpc(event.getTarget())) {
+            NpcRegistry.applyPendingUpdatesIfAny(event.getTarget());
             NpcManager.sendSpawnPackets(viewer, event.getTarget());
         }
     }

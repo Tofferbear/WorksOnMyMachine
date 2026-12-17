@@ -169,6 +169,7 @@ public final class NpcManager {
         }
 
         LOGGER.info("Spawned player-model NPC '{}' (id={}) at {}", displayName, id, pos);
+        NpcRegistry.registerOrUpdate(anchor);
 
         if (skinUsername != null && !skinUsername.isBlank()) {
             applySkinAsync(level, anchor, skinUsername, null);
@@ -391,6 +392,7 @@ public final class NpcManager {
             FAKE_PLAYERS.remove(anchor.getUUID());
             NpcRoamController.removeState(anchor.getUUID());
         }
+        NpcRegistry.unregister(anchor.getUUID());
         anchor.discard();
     }
 

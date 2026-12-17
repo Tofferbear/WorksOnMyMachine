@@ -96,17 +96,53 @@ public final class NpcRoamController {
     }
 
     /**
+     * Records corner 1 for an NPC by UUID (works even if the NPC's chunk is currently unloaded).
+     * If corner 2 is already set, returns the completed {@link RoamBounds}.
+     */
+    public static Optional<RoamBounds> recordCorner1(UUID anchorUuid, BlockPos pos) {
+        PENDING_POS1.put(anchorUuid, pos.immutable());
+        BlockPos pos2 = PENDING_POS2.get(anchorUuid);
+        if (pos2 != null) {
+            return Optional.of(makeBounds(pos, pos2));
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Records corner 2 for an NPC by UUID (works even if the NPC's chunk is currently unloaded).
+     * If corner 1 is already set, returns the completed {@link RoamBounds}.
+     */
+    public static Optional<RoamBounds> recordCorner2(UUID anchorUuid, BlockPos pos) {
+        PENDING_POS2.put(anchorUuid, pos.immutable());
+        BlockPos pos1 = PENDING_POS1.get(anchorUuid);
+        if (pos1 != null) {
+            return Optional.of(makeBounds(pos1, pos));
+        }
+        return Optional.empty();
+    }
+
+    public static RoamBounds makeBounds(BlockPos corner1, BlockPos corner2) {
+        return new RoamBounds(
+            Math.min(corner1.getX(), corner2.getX()),
+            Math.min(corner1.getY(), corner2.getY()),
+            Math.min(corner1.getZ(), corner2.getZ()),
+            Math.max(corner1.getX(), corner2.getX()),
+            Math.max(corner1.getY(), corner2.getY()),
+            Math.max(corner1.getZ(), corner2.getZ())
+        );
+    }
+
+    /**
      * Records corner 1 for an NPC's roam cube. If corner 2 is already set,
      * activates the roam cube immediately and returns the resulting bounds.
      */
     public static Optional<RoamBounds> setCorner1(Entity anchor, BlockPos pos) {
-        PENDING_POS1.put(anchor.getUUID(), pos.immutable());
-        BlockPos pos2 = PENDING_POS2.get(anchor.getUUID());
-        if (pos2 != null) {
-            setRoamArea(anchor, pos, pos2);
-            return getRoamBounds(anchor);
+        Optional<RoamBounds> completed = recordCorner1(anchor.getUUID(), pos);
+        if (completed.isPresent()) {
+            RoamBounds b = completed.get();
+            setRoamArea(anchor, new BlockPos(b.minX(), b.minY(), b.minZ()), new BlockPos(b.maxX(), b.maxY(), b.maxZ()));
         }
-        return Optional.empty();
+        return completed;
     }
 
     /**
@@ -114,13 +150,12 @@ public final class NpcRoamController {
      * activates the roam cube immediately and returns the resulting bounds.
      */
     public static Optional<RoamBounds> setCorner2(Entity anchor, BlockPos pos) {
-        PENDING_POS2.put(anchor.getUUID(), pos.immutable());
-        BlockPos pos1 = PENDING_POS1.get(anchor.getUUID());
-        if (pos1 != null) {
-            setRoamArea(anchor, pos1, pos);
-            return getRoamBounds(anchor);
+        Optional<RoamBounds> completed = recordCorner2(anchor.getUUID(), pos);
+        if (completed.isPresent()) {
+            RoamBounds b = completed.get();
+            setRoamArea(anchor, new BlockPos(b.minX(), b.minY(), b.minZ()), new BlockPos(b.maxX(), b.maxY(), b.maxZ()));
         }
-        return Optional.empty();
+        return completed;
     }
 
     public static void setRoamArea(Entity anchor, BlockPos corner1, BlockPos corner2) {
@@ -197,7 +232,7 @@ public final class NpcRoamController {
                 state.pauseTicks--;
                 return;
             }
-            state.targetPos = pickRandomWalkableTarget(level, bounds);
+            state.targetPos = pickRandomWalkableTarget(level, anchor, bounds);
             state.moveTicks = 0;
             if (state.targetPos == null) {
                 state.pauseTicks = MIN_PAUSE_TICKS;
@@ -341,13 +376,27 @@ public final class NpcRoamController {
     }
 
     @Nullable
-    private static Vec3 pickRandomWalkableTarget(ServerLevel level, RoamBounds bounds) {
-        int spanX = bounds.maxX - bounds.minX + 1;
-        int spanZ = bounds.maxZ - bounds.minZ + 1;
+    private static Vec3 pickRandomWalkableTarget(ServerLevel level, Entity anchor, RoamBounds bounds) {
+        // For large roam cubes, pick targets within 24 blocks of the NPC (clamped to bounds)
+        // so the NPC explores loaded chunks smoothly without failing on unloaded far corners.
+        int anchorX = Mth.floor(anchor.getX());
+        int anchorZ = Mth.floor(anchor.getZ());
+        int localMinX = Math.max(bounds.minX, anchorX - 24);
+        int localMaxX = Math.min(bounds.maxX, anchorX + 24);
+        int localMinZ = Math.max(bounds.minZ, anchorZ - 24);
+        int localMaxZ = Math.min(bounds.maxZ, anchorZ + 24);
 
-        for (int attempt = 0; attempt < 15; attempt++) {
-            int x = bounds.minX + RANDOM.nextInt(spanX);
-            int z = bounds.minZ + RANDOM.nextInt(spanZ);
+        int useMinX = localMinX <= localMaxX ? localMinX : bounds.minX;
+        int useMaxX = localMinX <= localMaxX ? localMaxX : bounds.maxX;
+        int useMinZ = localMinZ <= localMaxZ ? localMinZ : bounds.minZ;
+        int useMaxZ = localMinZ <= localMaxZ ? localMaxZ : bounds.maxZ;
+
+        int spanX = useMaxX - useMinX + 1;
+        int spanZ = useMaxZ - useMinZ + 1;
+
+        for (int attempt = 0; attempt < 25; attempt++) {
+            int x = useMinX + RANDOM.nextInt(spanX);
+            int z = useMinZ + RANDOM.nextInt(spanZ);
 
             // Scan from top to bottom inside the cube for a walkable surface
             for (int y = bounds.maxY; y >= bounds.minY; y--) {

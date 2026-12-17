@@ -401,27 +401,60 @@ public final class NpcCommands {
     private int executeRoamCorner(CommandContext<CommandSourceStack> ctx, int cornerIndex) {
         CommandSourceStack source = ctx.getSource();
         String query = StringArgumentType.getString(ctx, "npc");
+        BlockPos pos = BlockPos.containing(source.getPosition());
 
-        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
-        if (found.isEmpty()) {
-            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+        Optional<Entity> foundLoaded = NpcManager.findNpc(source.getLevel(), query);
+        if (foundLoaded.isPresent()) {
+            Entity npc = foundLoaded.get();
+            NpcRegistry.registerOrUpdate(npc);
+            String npcName = NpcManager.getNpcName(npc);
+            String npcId = NpcManager.getNpcId(npc);
+
+            Optional<NpcRoamController.RoamBounds> activated = (cornerIndex == 1)
+                ? NpcRoamController.setCorner1(npc, pos)
+                : NpcRoamController.setCorner2(npc, pos);
+
+            if (activated.isPresent()) {
+                String boundsStr = activated.get().format();
+                source.sendSuccess(
+                    () -> Component.literal("Set corner " + cornerIndex + " and activated roam area for '" + npcName + "': " + boundsStr)
+                        .withStyle(ChatFormatting.GREEN),
+                    true
+                );
+            } else {
+                int other = (cornerIndex == 1) ? 2 : 1;
+                String posStr = String.format("[%d, %d, %d]", pos.getX(), pos.getY(), pos.getZ());
+                source.sendSuccess(
+                    () -> Component.literal(
+                        "Set roam corner " + cornerIndex + " for '" + npcName + "' to " + posStr
+                            + ". Walk to the opposite corner and run /npc roam " + npcId + " pos" + other
+                    ).withStyle(ChatFormatting.AQUA),
+                    false
+                );
+            }
+            return 1;
+        }
+
+        // Fallback to persistent NpcRegistry when the NPC's chunk has unloaded
+        Optional<NpcRegistry.NpcEntry> entryOpt = NpcRegistry.findEntry(query);
+        if (entryOpt.isEmpty()) {
+            source.sendFailure(Component.literal("No NPC matching '" + query + "'."));
             return 0;
         }
 
-        Entity npc = found.get();
-        String npcName = NpcManager.getNpcName(npc);
-        String npcId = NpcManager.getNpcId(npc);
-        BlockPos pos = BlockPos.containing(source.getPosition());
+        NpcRegistry.NpcEntry entry = entryOpt.get();
+        Optional<NpcRoamController.RoamBounds> completed = (cornerIndex == 1)
+            ? NpcRoamController.recordCorner1(entry.getUuid(), pos)
+            : NpcRoamController.recordCorner2(entry.getUuid(), pos);
 
-        Optional<NpcRoamController.RoamBounds> activated = (cornerIndex == 1)
-            ? NpcRoamController.setCorner1(npc, pos)
-            : NpcRoamController.setCorner2(npc, pos);
-
-        if (activated.isPresent()) {
-            String boundsStr = activated.get().format();
+        if (completed.isPresent()) {
+            NpcRegistry.queuePendingRoam(entry.getUuid(), completed.get());
+            String boundsStr = completed.get().format();
             source.sendSuccess(
-                () -> Component.literal("Set corner " + cornerIndex + " and activated roam area for '" + npcName + "': " + boundsStr)
-                    .withStyle(ChatFormatting.GREEN),
+                () -> Component.literal(
+                    "Set corner " + cornerIndex + " and queued roam area for '" + entry.name + "': " + boundsStr
+                        + " (will activate as soon as its chunk loads)"
+                ).withStyle(ChatFormatting.GREEN),
                 true
             );
         } else {
@@ -429,8 +462,8 @@ public final class NpcCommands {
             String posStr = String.format("[%d, %d, %d]", pos.getX(), pos.getY(), pos.getZ());
             source.sendSuccess(
                 () -> Component.literal(
-                    "Set roam corner " + cornerIndex + " for '" + npcName + "' to " + posStr
-                        + ". Walk to the opposite corner and run /npc roam " + npcId + " pos" + other
+                    "Set roam corner " + cornerIndex + " for '" + entry.name + "' to " + posStr
+                        + ". Walk to the opposite corner and run /npc roam " + entry.id + " pos" + other
                 ).withStyle(ChatFormatting.AQUA),
                 false
             );
@@ -445,18 +478,31 @@ public final class NpcCommands {
         BlockPos to = BlockPosArgument.getBlockPos(ctx, "to");
 
         Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
-        if (found.isEmpty()) {
-            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+        if (found.isPresent()) {
+            Entity npc = found.get();
+            NpcRoamController.setRoamArea(npc, from, to);
+            String boundsStr = NpcRoamController.getRoamBounds(npc)
+                .map(NpcRoamController.RoamBounds::format)
+                .orElse("");
+            source.sendSuccess(
+                () -> Component.literal("Set roam area for '" + NpcManager.getNpcName(npc) + "' to " + boundsStr)
+                    .withStyle(ChatFormatting.GREEN),
+                true
+            );
+            return 1;
+        }
+
+        Optional<NpcRegistry.NpcEntry> entryOpt = NpcRegistry.findEntry(query);
+        if (entryOpt.isEmpty()) {
+            source.sendFailure(Component.literal("No NPC matching '" + query + "'."));
             return 0;
         }
 
-        Entity npc = found.get();
-        NpcRoamController.setRoamArea(npc, from, to);
-        String boundsStr = NpcRoamController.getRoamBounds(npc)
-            .map(NpcRoamController.RoamBounds::format)
-            .orElse("");
+        NpcRegistry.NpcEntry entry = entryOpt.get();
+        NpcRoamController.RoamBounds bounds = NpcRoamController.makeBounds(from, to);
+        NpcRegistry.queuePendingRoam(entry.getUuid(), bounds);
         source.sendSuccess(
-            () -> Component.literal("Set roam area for '" + NpcManager.getNpcName(npc) + "' to " + boundsStr)
+            () -> Component.literal("Queued roam area for '" + entry.name + "' to " + bounds.format() + " (will activate when chunk loads)")
                 .withStyle(ChatFormatting.GREEN),
             true
         );
@@ -495,15 +541,27 @@ public final class NpcCommands {
         String query = StringArgumentType.getString(ctx, "npc");
 
         Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
-        if (found.isEmpty()) {
-            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+        if (found.isPresent()) {
+            Entity npc = found.get();
+            NpcRoamController.clearRoamArea(npc);
+            source.sendSuccess(
+                () -> Component.literal("Disabled roaming for '" + NpcManager.getNpcName(npc) + "' (now stationary).")
+                    .withStyle(ChatFormatting.YELLOW),
+                true
+            );
+            return 1;
+        }
+
+        Optional<NpcRegistry.NpcEntry> entryOpt = NpcRegistry.findEntry(query);
+        if (entryOpt.isEmpty()) {
+            source.sendFailure(Component.literal("No NPC matching '" + query + "'."));
             return 0;
         }
 
-        Entity npc = found.get();
-        NpcRoamController.clearRoamArea(npc);
+        NpcRegistry.NpcEntry entry = entryOpt.get();
+        NpcRegistry.queuePendingRoamClear(entry.getUuid());
         source.sendSuccess(
-            () -> Component.literal("Disabled roaming for '" + NpcManager.getNpcName(npc) + "' (now stationary).")
+            () -> Component.literal("Queued roaming disable for '" + entry.name + "' (will apply when chunk loads).")
                 .withStyle(ChatFormatting.YELLOW),
             true
         );
