@@ -4,6 +4,7 @@ plugins {
     id 'eclipse'
     id 'maven-publish'
     id 'net.minecraftforge.gradle'
+    id 'me.modmuss50.mod-publish-plugin'
 }
 
 def fullModVersion = "${minecraft_version}-${mod_base_version}"
@@ -94,4 +95,34 @@ tasks.register('copyJarToRootLibs', Copy) {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+}
+
+publishMods {
+    file = tasks.named('jar').flatMap { it.archiveFile }
+    changelog = rootProject.file('CHANGELOG.md').exists()
+        ? rootProject.file('CHANGELOG.md').getText('UTF-8')
+        : "NPC Craft ${fullModVersion}"
+    type = (project.findProperty('release_type') ?: 'beta').toString().equalsIgnoreCase('release')
+        ? STABLE
+        : BETA
+    modLoaders.add('forge')
+    displayName = "NPC Craft ${fullModVersion}"
+    version = fullModVersion
+    dryRun = providers.gradleProperty('publishDryRun').map { it.toBoolean() }.orElse(false)
+
+    curseforge {
+        accessToken = providers.environmentVariable('CURSEFORGE_TOKEN')
+            .orElse(providers.gradleProperty('curseforge_token'))
+        projectId = curseforge_project_id
+        minecraftVersions.add(minecraft_version)
+        serverRequired = true
+        clientRequired = false
+    }
+
+    modrinth {
+        accessToken = providers.environmentVariable('MODRINTH_TOKEN')
+            .orElse(providers.gradleProperty('modrinth_token'))
+        projectId = modrinth_project_id
+        minecraftVersions.add(minecraft_version)
+    }
 }
