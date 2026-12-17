@@ -17,6 +17,8 @@ import java.util.function.Consumer;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
@@ -60,6 +62,8 @@ public final class NpcManager {
     private static final String KEY_ID = "id";
     private static final String KEY_NAME = "name";
     private static final String KEY_DIALOGUE = "dialogue";
+    private static final String KEY_DIALOGUES = "dialogues";
+    private static final String KEY_DIALOGUE_MODE = "dialogue_mode";
     private static final String KEY_YAW = "yaw";
     private static final String KEY_PITCH = "pitch";
     private static final String KEY_SKIN_NAME = "skin_name";
@@ -82,11 +86,14 @@ public final class NpcManager {
     );
 
     private static final Map<UUID, ServerPlayer> FAKE_PLAYERS = new ConcurrentHashMap<>();
+    private static final Map<String, Integer> DIALOGUE_CURSORS = new ConcurrentHashMap<>();
+    private static final java.util.Random DIALOGUE_RANDOM = new java.util.Random();
 
     private NpcManager() {}
 
     public static void clearCache() {
         FAKE_PLAYERS.clear();
+        DIALOGUE_CURSORS.clear();
         NpcRoamController.clearState();
     }
 
@@ -112,15 +119,110 @@ public final class NpcManager {
             : "NPC";
     }
 
+    public static List<String> getDialogues(Entity entity) {
+        CompoundTag data = getNpcTag(entity);
+        ListTag list = data.getListOrEmpty(KEY_DIALOGUES);
+        List<String> lines = new ArrayList<>();
+        for (int i = 0; i < list.size(); i++) {
+            String line = list.getStringOr(i, "");
+            if (!line.isEmpty()) {
+                lines.add(line);
+            }
+        }
+        // Backwards compatibility with older single-string "dialogue" NBT
+        if (lines.isEmpty()) {
+            String legacy = data.getStringOr(KEY_DIALOGUE, "");
+            if (!legacy.isEmpty() && !legacy.equals(DEFAULT_DIALOGUE)) {
+                lines.add(legacy);
+            }
+        }
+        return lines;
+    }
+
+    public static String getDialogueMode(Entity entity) {
+        String mode = getNpcTag(entity).getStringOr(KEY_DIALOGUE_MODE, "random");
+        return "sequence".equalsIgnoreCase(mode) ? "sequence" : "random";
+    }
+
+    public static void setDialogueMode(Entity entity, String mode) {
+        String normalized = "sequence".equalsIgnoreCase(mode) ? "sequence" : "random";
+        CompoundTag data = getOrCreateNpcTag(entity);
+        data.putString(KEY_DIALOGUE_MODE, normalized);
+        saveNpcTag(entity, data);
+    }
+
+    public static String getNextDialogue(Entity entity, @Nullable UUID playerUuid) {
+        List<String> lines = getDialogues(entity);
+        if (lines.isEmpty()) {
+            return DEFAULT_DIALOGUE;
+        }
+        if (lines.size() == 1) {
+            return lines.get(0);
+        }
+
+        String cursorKey = entity.getUUID() + ":" + (playerUuid != null ? playerUuid : "global");
+        int lastIndex = DIALOGUE_CURSORS.getOrDefault(cursorKey, -1);
+        int nextIndex;
+
+        if ("sequence".equals(getDialogueMode(entity))) {
+            nextIndex = (lastIndex + 1) % lines.size();
+        } else {
+            // Random mode: avoid repeating the same line twice in a row
+            nextIndex = DIALOGUE_RANDOM.nextInt(lines.size());
+            if (nextIndex == lastIndex) {
+                nextIndex = (nextIndex + 1 + DIALOGUE_RANDOM.nextInt(lines.size() - 1)) % lines.size();
+            }
+        }
+
+        DIALOGUE_CURSORS.put(cursorKey, nextIndex);
+        return lines.get(nextIndex);
+    }
+
     public static String getDialogue(Entity entity) {
-        return getNpcTag(entity).getStringOr(KEY_DIALOGUE, DEFAULT_DIALOGUE);
+        return getNextDialogue(entity, null);
+    }
+
+    public static int addDialogue(Entity entity, String dialogue) {
+        String cleaned = NpcSkinLibrary.stripQuotes(dialogue);
+        List<String> lines = getDialogues(entity);
+        lines.add(cleaned);
+        saveDialogues(entity, lines);
+        return lines.size();
     }
 
     public static void setDialogue(Entity entity, String dialogue) {
-        CompoundTag persistent = entity.getPersistentData();
-        CompoundTag data = persistent.getCompoundOrEmpty(NBT_ROOT);
-        data.putString(KEY_DIALOGUE, dialogue);
-        persistent.put(NBT_ROOT, data);
+        String cleaned = NpcSkinLibrary.stripQuotes(dialogue);
+        List<String> lines = new ArrayList<>();
+        if (!cleaned.isEmpty()) {
+            lines.add(cleaned);
+        }
+        saveDialogues(entity, lines);
+    }
+
+    public static Optional<String> removeDialogueAt(Entity entity, int oneBasedIndex) {
+        List<String> lines = getDialogues(entity);
+        int idx = oneBasedIndex - 1;
+        if (idx < 0 || idx >= lines.size()) {
+            return Optional.empty();
+        }
+        String removed = lines.remove(idx);
+        saveDialogues(entity, lines);
+        return Optional.of(removed);
+    }
+
+    public static void clearDialogues(Entity entity) {
+        saveDialogues(entity, List.of());
+    }
+
+    private static void saveDialogues(Entity entity, List<String> lines) {
+        CompoundTag data = getOrCreateNpcTag(entity);
+        ListTag list = new ListTag();
+        for (String line : lines) {
+            list.add(StringTag.valueOf(line));
+        }
+        data.put(KEY_DIALOGUES, list);
+        data.remove(KEY_DIALOGUE);
+        saveNpcTag(entity, data);
     }
 
     public static Optional<Interaction> spawnNpc(

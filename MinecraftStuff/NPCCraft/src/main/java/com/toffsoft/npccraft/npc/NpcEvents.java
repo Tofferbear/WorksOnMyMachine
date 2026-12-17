@@ -58,7 +58,7 @@ public final class NpcEvents {
 
         Player player = event.getEntity();
         String npcName = NpcManager.getNpcName(target);
-        String dialogue = NpcManager.getDialogue(target);
+        String dialogue = NpcManager.getNextDialogue(target, player.getUUID());
 
         Component message = Component.literal("[" + npcName + "] ")
             .withStyle(ChatFormatting.GOLD)

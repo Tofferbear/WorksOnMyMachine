@@ -98,8 +98,37 @@ public final class NpcCommands {
                 )
                 .then(Commands.literal("dialogue")
                     .then(Commands.argument("npc", StringArgumentType.string())
+                        .then(Commands.literal("list")
+                            .executes(this::executeDialogueList)
+                        )
+                        .then(Commands.literal("clear")
+                            .executes(this::executeDialogueClear)
+                        )
+                        .then(Commands.literal("add")
+                            .then(Commands.argument("message", StringArgumentType.greedyString())
+                                .executes(this::executeDialogueAdd)
+                            )
+                        )
+                        .then(Commands.literal("set")
+                            .then(Commands.argument("message", StringArgumentType.greedyString())
+                                .executes(this::executeDialogueSet)
+                            )
+                        )
+                        .then(Commands.literal("remove")
+                            .then(Commands.argument("index", IntegerArgumentType.integer(1))
+                                .executes(this::executeDialogueRemove)
+                            )
+                        )
+                        .then(Commands.literal("mode")
+                            .then(Commands.literal("random")
+                                .executes(ctx -> executeDialogueMode(ctx, "random"))
+                            )
+                            .then(Commands.literal("sequence")
+                                .executes(ctx -> executeDialogueMode(ctx, "sequence"))
+                            )
+                        )
                         .then(Commands.argument("message", StringArgumentType.greedyString())
-                            .executes(this::executeDialogue)
+                            .executes(this::executeDialogueAdd)
                         )
                     )
                 )
@@ -397,7 +426,28 @@ public final class NpcCommands {
         return lines.size();
     }
 
-    private int executeDialogue(CommandContext<CommandSourceStack> ctx) {
+    private int executeDialogueAdd(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+        String message = StringArgumentType.getString(ctx, "message");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        int total = NpcManager.addDialogue(npc, message);
+        source.sendSuccess(
+            () -> Component.literal("Added dialogue #" + total + " for '" + NpcManager.getNpcName(npc) + "' (" + total + " total).")
+                .withStyle(ChatFormatting.GREEN),
+            true
+        );
+        return 1;
+    }
+
+    private int executeDialogueSet(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
         String query = StringArgumentType.getString(ctx, "npc");
         String message = StringArgumentType.getString(ctx, "message");
@@ -411,7 +461,110 @@ public final class NpcCommands {
         Entity npc = found.get();
         NpcManager.setDialogue(npc, message);
         source.sendSuccess(
-            () -> Component.literal("Updated dialogue for '" + NpcManager.getNpcName(npc) + "'."),
+            () -> Component.literal("Replaced dialogue for '" + NpcManager.getNpcName(npc) + "' with 1 line.")
+                .withStyle(ChatFormatting.GREEN),
+            true
+        );
+        return 1;
+    }
+
+    private int executeDialogueList(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        String npcName = NpcManager.getNpcName(npc);
+        List<String> lines = NpcManager.getDialogues(npc);
+        String mode = NpcManager.getDialogueMode(npc);
+
+        if (lines.isEmpty()) {
+            source.sendSuccess(
+                () -> Component.literal("'" + npcName + "' has no custom dialogue lines (using default greeting)."),
+                false
+            );
+            return 0;
+        }
+
+        source.sendSuccess(
+            () -> Component.literal("Dialogue for '" + npcName + "' (" + lines.size() + " lines, mode: " + mode + "):")
+                .withStyle(ChatFormatting.GOLD),
+            false
+        );
+        for (int i = 0; i < lines.size(); i++) {
+            int num = i + 1;
+            String line = lines.get(i);
+            source.sendSuccess(() -> Component.literal(" " + num + ". " + line), false);
+        }
+        return lines.size();
+    }
+
+    private int executeDialogueRemove(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+        int index = IntegerArgumentType.getInteger(ctx, "index");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        Optional<String> removed = NpcManager.removeDialogueAt(npc, index);
+        if (removed.isEmpty()) {
+            source.sendFailure(Component.literal("No dialogue line #" + index + " for '" + NpcManager.getNpcName(npc) + "'."));
+            return 0;
+        }
+
+        source.sendSuccess(
+            () -> Component.literal("Removed dialogue #" + index + " from '" + NpcManager.getNpcName(npc) + "'.")
+                .withStyle(ChatFormatting.YELLOW),
+            true
+        );
+        return 1;
+    }
+
+    private int executeDialogueClear(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        NpcManager.clearDialogues(npc);
+        source.sendSuccess(
+            () -> Component.literal("Cleared all custom dialogue for '" + NpcManager.getNpcName(npc) + "'.")
+                .withStyle(ChatFormatting.YELLOW),
+            true
+        );
+        return 1;
+    }
+
+    private int executeDialogueMode(CommandContext<CommandSourceStack> ctx, String mode) {
+        CommandSourceStack source = ctx.getSource();
+        String query = StringArgumentType.getString(ctx, "npc");
+
+        Optional<Entity> found = NpcManager.findNpc(source.getLevel(), query);
+        if (found.isEmpty()) {
+            source.sendFailure(Component.literal("No loaded NPC matching '" + query + "'."));
+            return 0;
+        }
+
+        Entity npc = found.get();
+        NpcManager.setDialogueMode(npc, mode);
+        source.sendSuccess(
+            () -> Component.literal("Set dialogue mode for '" + NpcManager.getNpcName(npc) + "' to " + mode + ".")
+                .withStyle(ChatFormatting.GREEN),
             true
         );
         return 1;
