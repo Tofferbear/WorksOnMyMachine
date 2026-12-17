@@ -2,10 +2,11 @@ plugins {
     id 'eclipse'
     id 'idea'
     id 'maven-publish'
-    id 'net.minecraftforge.gradle' version '[6.0.24,6.2)'
+    id 'net.minecraftforge.gradle'
 }
 
-version = mod_version
+def fullModVersion = "${minecraft_version}-${mod_base_version}"
+version = fullModVersion
 group = mod_group_id
 
 base {
@@ -152,8 +153,9 @@ tasks.named('processResources', ProcessResources).configure {
             minecraft_version: minecraft_version, minecraft_version_range: minecraft_version_range,
             forge_version: forge_version, forge_version_range: forge_version_range,
             loader_version_range: loader_version_range,
-            mod_id: mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: mod_version,
+            mod_id: mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: fullModVersion,
             mod_authors: mod_authors, mod_description: mod_description,
+            pack_format: pack_format,
     ]
     inputs.properties replaceProperties
 
@@ -162,7 +164,6 @@ tasks.named('processResources', ProcessResources).configure {
     }
 }
 
-// Example for how to get properties into the manifest for reading at runtime.
 tasks.named('jar', Jar).configure {
     manifest {
         attributes([
@@ -174,6 +175,12 @@ tasks.named('jar', Jar).configure {
             'Implementation-Vendor'   : mod_authors
         ])
     }
+    finalizedBy('copyJarToRootLibs')
+}
+
+tasks.register('copyJarToRootLibs', Copy) {
+    from(tasks.named('jar'))
+    into(rootProject.layout.buildDirectory.dir('libs'))
 }
 
 // Example configuration to allow publishing using the maven-publish plugin

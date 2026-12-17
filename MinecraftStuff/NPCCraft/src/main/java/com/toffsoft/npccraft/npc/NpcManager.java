@@ -240,11 +240,23 @@ public final class NpcManager {
         }
 
         // Configure player-sized hitbox (0.6 x 1.8) and response=true via vanilla NBT load
+        //? if >=1.21.8 {
+        /*CompoundTag anchorNbt = new CompoundTag();
+        anchorNbt.putFloat("width", 0.6F);
+        anchorNbt.putFloat("height", 1.8F);
+        anchorNbt.putBoolean("response", true);
+        anchor.load(net.minecraft.world.level.storage.TagValueInput.create(
+            net.minecraft.util.ProblemReporter.DISCARDING,
+            level.registryAccess(),
+            anchorNbt
+        ));*/
+        //?} else {
         CompoundTag anchorNbt = anchor.saveWithoutId(new CompoundTag());
         anchorNbt.putFloat("width", 0.6F);
         anchorNbt.putFloat("height", 1.8F);
         anchorNbt.putBoolean("response", true);
         anchor.load(anchorNbt);
+        //?}
 
         anchor.setPos(pos.x, pos.y, pos.z);
         anchor.setYRot(yRot);
@@ -545,10 +557,26 @@ public final class NpcManager {
 
     private static ServerPlayer buildFakePlayer(ServerLevel level, Entity anchor) {
         String displayName = clampProfileName(getNpcName(anchor));
-        GameProfile profile = new GameProfile(getVisualUuid(anchor), displayName);
-
         CompoundTag data = getNpcTag(anchor);
         String skinValue = data.getStringOr(KEY_SKIN_VALUE, "");
+
+        //? if >=1.21.10 {
+        /*com.google.common.collect.LinkedHashMultimap<String, Property> props =
+            com.google.common.collect.LinkedHashMultimap.create();
+        if (!skinValue.isEmpty()) {
+            String skinSignature = data.getStringOr(KEY_SKIN_SIGNATURE, "");
+            Property prop = skinSignature.isEmpty()
+                ? new Property("textures", skinValue)
+                : new Property("textures", skinValue, skinSignature);
+            props.put("textures", prop);
+        }
+        GameProfile profile = new GameProfile(
+            getVisualUuid(anchor),
+            displayName,
+            new com.mojang.authlib.properties.PropertyMap(props)
+        );*/
+        //?} else {
+        GameProfile profile = new GameProfile(getVisualUuid(anchor), displayName);
         if (!skinValue.isEmpty()) {
             String skinSignature = data.getStringOr(KEY_SKIN_SIGNATURE, "");
             Property prop = skinSignature.isEmpty()
@@ -556,6 +584,7 @@ public final class NpcManager {
                 : new Property("textures", skinValue, skinSignature);
             profile.getProperties().put("textures", prop);
         }
+        //?}
 
         ServerPlayer fakePlayer = new ServerPlayer(level.getServer(), level, profile, FULL_SKIN_CLIENT_INFO);
         // Attach a dummy connection so ClientboundPlayerInfoUpdatePacket can safely read latency()
@@ -581,6 +610,26 @@ public final class NpcManager {
     }
 
     private static Optional<Property> fetchSkinProperty(MinecraftServer server, String username) {
+        //? if >=1.21.10 {
+        /*var cached = server.services().nameToIdCache().get(username);
+        if (cached.isEmpty()) {
+            LOGGER.warn("Could not resolve Minecraft username '{}' for NPC skin", username);
+            return Optional.empty();
+        }
+
+        ProfileResult result = server.services().sessionService().fetchProfile(cached.get().id(), true);
+        if (result == null) {
+            LOGGER.warn("Mojang session service returned no profile for '{}'", username);
+            return Optional.empty();
+        }
+
+        Property textures = server.services().sessionService().getPackedTextures(result.profile());
+        if (textures == null) {
+            LOGGER.warn("No texture property found for Minecraft username '{}'", username);
+            return Optional.empty();
+        }
+        return Optional.of(textures);*/
+        //?} else {
         var profileCache = server.getProfileCache();
         if (profileCache == null) {
             return Optional.empty();
@@ -603,6 +652,7 @@ public final class NpcManager {
             return Optional.empty();
         }
         return Optional.of(textures);
+        //?}
     }
 
     private static String clampProfileName(String name) {

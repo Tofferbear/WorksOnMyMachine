@@ -7,7 +7,11 @@ import com.toffsoft.npccraft.npc.NpcRegistry;
 import com.toffsoft.npccraft.npc.NpcSkinLibrary;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.server.ServerStartingEvent;
+//? if >=1.21.8 {
+/*import net.minecraftforge.eventbus.api.listener.SubscribeEvent;*/
+//?} else {
 import net.minecraftforge.eventbus.api.SubscribeEvent;
+//?}
 import net.minecraftforge.fml.common.Mod;
 import org.slf4j.Logger;
 

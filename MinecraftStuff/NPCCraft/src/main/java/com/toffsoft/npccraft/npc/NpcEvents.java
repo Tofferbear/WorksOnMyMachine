@@ -13,7 +13,11 @@ import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
+//? if >=1.21.8 {
+/*import net.minecraftforge.eventbus.api.listener.SubscribeEvent;*/
+//?} else {
 import net.minecraftforge.eventbus.api.SubscribeEvent;
+//?}
 
 public final class NpcEvents {
 
@@ -39,6 +43,34 @@ public final class NpcEvents {
         }
     }
 
+    //? if >=1.21.8 {
+    /*@SubscribeEvent
+    public boolean onEntityInteract(PlayerInteractEvent.EntityInteract event) {
+        if (event.getLevel().isClientSide()) {
+            return false;
+        }
+        if (event.getHand() != InteractionHand.MAIN_HAND) {
+            return false;
+        }
+
+        Entity target = event.getTarget();
+        if (!NpcManager.isNpc(target)) {
+            return false;
+        }
+
+        event.setCancellationResult(InteractionResult.SUCCESS);
+
+        Player player = event.getEntity();
+        String npcName = NpcManager.getNpcName(target);
+        String dialogue = NpcManager.getNextDialogue(target, player.getUUID());
+
+        Component message = Component.literal("[" + npcName + "] ")
+            .withStyle(ChatFormatting.GOLD)
+            .append(Component.literal(dialogue).withStyle(ChatFormatting.WHITE));
+        player.displayClientMessage(message, false);
+        return true;
+    }*/
+    //?} else {
     @SubscribeEvent
     public void onEntityInteract(PlayerInteractEvent.EntityInteract event) {
         if (event.getLevel().isClientSide()) {
@@ -65,13 +97,30 @@ public final class NpcEvents {
             .append(Component.literal(dialogue).withStyle(ChatFormatting.WHITE));
         player.displayClientMessage(message, false);
     }
+    //?}
 
+    //? if >=1.21.10 {
+    /*@SubscribeEvent
+    public void onLevelTick(TickEvent.LevelTickEvent.Post event) {
+        if (event.level() instanceof ServerLevel serverLevel) {
+            NpcRoamController.tickLevel(serverLevel);
+        }
+    }*/
+    //?} else if >=1.21.8 {
+    /*@SubscribeEvent
+    public void onLevelTick(TickEvent.LevelTickEvent.Post event) {
+        if (event.level instanceof ServerLevel serverLevel) {
+            NpcRoamController.tickLevel(serverLevel);
+        }
+    }*/
+    //?} else {
     @SubscribeEvent
     public void onLevelTick(TickEvent.LevelTickEvent event) {
         if (event.phase == TickEvent.Phase.END && event.level instanceof ServerLevel serverLevel) {
             NpcRoamController.tickLevel(serverLevel);
         }
     }
+    //?}
 
     @SubscribeEvent
     public void onServerStopping(ServerStoppingEvent event) {
