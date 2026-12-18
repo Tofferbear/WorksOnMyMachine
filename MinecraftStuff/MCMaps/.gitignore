@@ -5,6 +5,8 @@ obj/
 *.suo
 .vs/
 web/MCMaps.Web/data/
+web/MCMaps.Web/mcmaps.json
+web/dist/
 
 # Gradle / Forge mod build outputs
 mod/.gradle/

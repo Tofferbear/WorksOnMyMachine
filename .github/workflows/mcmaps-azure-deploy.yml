@@ -1,0 +1,36 @@
+name: Deploy MC Maps Web to Azure
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'MinecraftStuff/MCMaps/web/**'
+      - '.github/workflows/mcmaps-azure-deploy.yml'
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish MCMaps.Web
+        run: >
+          dotnet publish MinecraftStuff/MCMaps/web/MCMaps.Web/MCMaps.Web.csproj
+          -c Release
+          -r linux-x64
+          --no-self-contained
+          -o ./mcmaps-publish
+
+      - name: Deploy to Azure Web App (uot)
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: uot
+          publish-profile: ${{ secrets.AZURE_MCMAPS_PUBLISH_PROFILE }}
+          package: ./mcmaps-publish

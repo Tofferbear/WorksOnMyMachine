@@ -17,6 +17,7 @@ public readonly record struct StoredChunk(
 public sealed class MapDatabase
 {
     private readonly string _connectionString;
+    private readonly string _journalMode;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
     private readonly ConcurrentDictionary<string, ushort> _blockNameToId = new(StringComparer.OrdinalIgnoreCase);
@@ -24,12 +25,13 @@ public sealed class MapDatabase
     private readonly ConcurrentDictionary<string, ushort> _biomeNameToId = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<ushort, string> _biomeIdToName = new();
 
-    public MapDatabase(string dbPath)
+    public MapDatabase(string dbPath, bool useWal = true)
     {
         var dir = Path.GetDirectoryName(dbPath);
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
+        _journalMode = useWal ? "WAL" : "DELETE";
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = dbPath,
@@ -46,7 +48,7 @@ public sealed class MapDatabase
         var conn = new SqliteConnection(_connectionString);
         conn.Open();
         using var pragma = conn.CreateCommand();
-        pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;";
+        pragma.CommandText = $"PRAGMA journal_mode={_journalMode}; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;";
         pragma.ExecuteNonQuery();
         return conn;
     }

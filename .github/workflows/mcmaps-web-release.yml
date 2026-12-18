@@ -1,0 +1,66 @@
+name: Release MC Maps Single-File Web Binaries
+
+on:
+  push:
+    tags:
+      - 'mcmaps-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-binaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish Windows single-file binary (win-x64)
+        run: >
+          dotnet publish MinecraftStuff/MCMaps/web/MCMaps.Web/MCMaps.Web.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -p:DebugType=none
+          -p:DebugSymbols=false
+          -o ./stage-win-x64 &&
+          mkdir -p ./dist &&
+          cp ./stage-win-x64/mcmaps-web.exe ./dist/mcmaps-web-win-x64.exe
+
+      - name: Publish Linux single-file binary (linux-x64)
+        run: >
+          dotnet publish MinecraftStuff/MCMaps/web/MCMaps.Web/MCMaps.Web.csproj
+          -c Release
+          -r linux-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -p:DebugType=none
+          -p:DebugSymbols=false
+          -o ./stage-linux-x64 &&
+          mkdir -p ./dist &&
+          cp ./stage-linux-x64/mcmaps-web ./dist/mcmaps-web-linux-x64
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcmaps-web-binaries
+          path: ./dist/*
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/mcmaps-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ./dist/mcmaps-web-win-x64.exe
+            ./dist/mcmaps-web-linux-x64
+          generate_release_notes: true

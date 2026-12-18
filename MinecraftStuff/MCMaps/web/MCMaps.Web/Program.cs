@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using MCMaps.Engine;
 using MCMaps.Shared;
@@ -5,13 +6,117 @@ using MCMaps.Web.Components;
 using MCMaps.Web.Hubs;
 using MCMaps.Web.Services;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.FileProviders;
+
+if (args.Any(a => a is "-h" or "--help"))
+{
+    Console.WriteLine("""
+        MC Maps Web Server
+
+        Usage:
+          mcmaps-web [options]
+
+        Options:
+          --port <number>       HTTP port to listen on (default: 5000, or Port in mcmaps.json)
+          --api-key <secret>    Shared API key for the MC Maps Forge mod (X-MCMaps-Key)
+          --demo <true|false>   Enable or disable synthetic demo world (default: true)
+          --server-name <name>  Display name shown in the web map header
+          --data-dir <path>     Directory for mcmaps.db and data protection keys
+          -h, --help            Show this help message
+        """);
+    return;
+}
+
+var cliOverrides = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+string? cliDataDir = null;
+int? cliPort = null;
+
+for (int i = 0; i < args.Length; i++)
+{
+    string? NextVal() => i + 1 < args.Length ? args[++i] : null;
+    switch (args[i])
+    {
+        case "--port":
+            if (int.TryParse(NextVal(), out var p) && p is > 0 and <= 65535) cliPort = p;
+            break;
+        case "--api-key":
+            cliOverrides["MCMaps:ApiKey"] = NextVal();
+            break;
+        case "--demo":
+            cliOverrides["MCMaps:DemoMode"] = NextVal();
+            break;
+        case "--server-name":
+            cliOverrides["MCMaps:ServerName"] = NextVal();
+            break;
+        case "--data-dir":
+            cliDataDir = NextVal();
+            break;
+    }
+}
+
+var isAzureAppService = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WEBSITE_INSTANCE_ID"));
 
 var builder = WebApplication.CreateBuilder(args);
 
-var keysDir = Path.Combine(builder.Environment.ContentRootPath, "data", "keys");
+var baseDir = builder.Environment.IsDevelopment()
+    ? builder.Environment.ContentRootPath
+    : AppContext.BaseDirectory;
+
+// For standalone self-hosted runs, auto-create and load mcmaps.json next to the executable
+if (!isAzureAppService && !builder.Environment.IsDevelopment())
+{
+    var userConfigPath = Path.Combine(baseDir, "mcmaps.json");
+    if (!File.Exists(userConfigPath))
+    {
+        var starterConfig = new
+        {
+            Port = 5000,
+            MCMaps = new
+            {
+                ApiKey = "dev-secret-change-me",
+                DatabasePath = "data/mcmaps.db",
+                DemoMode = true,
+                ServerName = "MC Maps Server"
+            }
+        };
+        File.WriteAllText(userConfigPath, JsonSerializer.Serialize(starterConfig, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    builder.Configuration.AddJsonFile(userConfigPath, optional: true, reloadOnChange: true);
+}
+
+if (cliOverrides.Count > 0)
+    builder.Configuration.AddInMemoryCollection(cliOverrides);
+
+if (!isAzureAppService && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ASPNETCORE_URLS")) && !args.Any(a => a.StartsWith("--urls", StringComparison.OrdinalIgnoreCase)))
+{
+    var configuredPort = cliPort ?? builder.Configuration.GetValue<int?>("Port");
+    if (configuredPort is > 0 and <= 65535)
+    {
+        builder.WebHost.UseUrls($"http://0.0.0.0:{configuredPort}");
+    }
+}
+
+var defaultDataRoot = isAzureAppService
+    ? Path.Combine(Environment.GetEnvironmentVariable("HOME") ?? "/home", "site", "data")
+    : Path.Combine(baseDir, "data");
+
+var dataRoot = !string.IsNullOrWhiteSpace(cliDataDir)
+    ? Path.GetFullPath(cliDataDir)
+    : defaultDataRoot;
+
+var keysDir = Path.Combine(dataRoot, "keys");
 Directory.CreateDirectory(keysDir);
 builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(keysDir));
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents(options =>
@@ -22,10 +127,18 @@ builder.Services.AddRazorComponents()
 builder.Services.AddSignalR();
 builder.Services.AddRequestDecompression();
 
-var dbPath = builder.Configuration.GetValue<string>("MCMaps:DatabasePath") ?? "data/mcmaps.db";
-var fullDbPath = Path.IsPathRooted(dbPath) ? dbPath : Path.Combine(builder.Environment.ContentRootPath, dbPath);
+var dbPath = builder.Configuration.GetValue<string>("MCMaps:DatabasePath");
+var fullDbPath = string.IsNullOrWhiteSpace(dbPath)
+    ? Path.Combine(dataRoot, "mcmaps.db")
+    : !string.IsNullOrWhiteSpace(cliDataDir)
+        ? Path.Combine(dataRoot, Path.GetFileName(dbPath))
+        : Path.IsPathRooted(dbPath)
+            ? dbPath
+            : isAzureAppService
+                ? Path.Combine(dataRoot, Path.GetFileName(dbPath))
+                : Path.Combine(baseDir, dbPath);
 
-builder.Services.AddSingleton(new MapDatabase(fullDbPath));
+builder.Services.AddSingleton(new MapDatabase(fullDbPath, useWal: !isAzureAppService));
 builder.Services.AddSingleton<TileRenderer>();
 builder.Services.AddSingleton<TopologyGridBuilder>();
 builder.Services.AddSingleton<LiveWorldState>();
@@ -41,15 +154,31 @@ if (app.Configuration.GetValue("MCMaps:DemoMode", true))
     await DemoWorldSeeder.SeedIfEmptyAsync(db, renderer);
 }
 
+app.UseForwardedHeaders();
+
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
 }
 
 app.UseRequestDecompression();
-app.UseStaticFiles();
-app.MapStaticAssets();
+
+var embeddedWwwRoot = new ManifestEmbeddedFileProvider(typeof(Program).Assembly, "wwwroot");
+IFileProvider staticFileProvider = app.Environment.WebRootFileProvider is not NullFileProvider
+    ? new CompositeFileProvider(app.Environment.WebRootFileProvider, embeddedWwwRoot)
+    : embeddedWwwRoot;
+
+app.UseStaticFiles(new StaticFileOptions { FileProvider = staticFileProvider });
+
+var staticAssetsManifest = Path.Combine(AppContext.BaseDirectory, $"{typeof(Program).Assembly.GetName().Name}.staticwebassets.endpoints.json");
+if (File.Exists(staticAssetsManifest))
+{
+    app.MapStaticAssets();
+}
+
 app.UseAntiforgery();
+
+app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
 var configuredApiKey = app.Configuration.GetValue<string>("MCMaps:ApiKey") ?? "dev-secret-change-me";
 
