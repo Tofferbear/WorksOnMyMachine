@@ -1,5 +1,8 @@
 # NPC Craft Changelog
 
+## 1.2.3
+- Added Minecraft item tag support for quest requirements (`"#wool"` or `tag:wool`, `"#planks"`, `"#logs"`, `"#flowers"`, etc.) so players can turn in any matching variant or mix of colors
+
 ## 1.2.2
 - Fixed roaming NPCs getting stuck in tight corners if their bounding box was already touching a wall (added automatic un-wedge / corner-escape logic and tuned player half-width to `0.28` for narrow 1-block paths and doorways)
 

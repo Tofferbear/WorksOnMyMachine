@@ -1200,8 +1200,8 @@ public final class NpcCommands {
             return 0;
         }
 
-        if (NpcQuestManager.resolveItem(needItemRaw).isEmpty()) {
-            source.sendFailure(Component.literal("Unknown required item: '" + needItemRaw + "'."));
+        if (!NpcQuestManager.isValidRequirement(needItemRaw)) {
+            source.sendFailure(Component.literal("Unknown required item or tag: '" + needItemRaw + "' (use an item like iron_ingot or a tag like \"#wool\" / tag:wool)."));
             return 0;
         }
         if (NpcQuestManager.resolveItem(rewardItemRaw).isEmpty()) {
@@ -1210,7 +1210,7 @@ public final class NpcCommands {
         }
 
         Entity npc = found.get();
-        String needId = NpcQuestManager.normalizeItemId(needItemRaw);
+        String needId = NpcQuestManager.normalizeRequirementId(needItemRaw);
         String rewardId = NpcQuestManager.normalizeItemId(rewardItemRaw);
 
         // Preserve any existing custom prompt/complete messages if updating the quest

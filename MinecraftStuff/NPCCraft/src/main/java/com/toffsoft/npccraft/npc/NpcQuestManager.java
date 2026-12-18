@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -28,6 +29,7 @@ import net.minecraft.network.chat.Style;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
@@ -194,6 +196,55 @@ public final class NpcQuestManager {
         NpcManager.saveNpcTag(npc, data);
     }
 
+    public static boolean isItemTag(String rawId) {
+        String cleaned = NpcSkinLibrary.stripQuotes(rawId).toLowerCase(Locale.ROOT);
+        return cleaned.startsWith("#") || cleaned.startsWith("tag:");
+    }
+
+    public static Optional<TagKey<Item>> resolveItemTag(String rawId) {
+        String cleaned = NpcSkinLibrary.stripQuotes(rawId).toLowerCase(Locale.ROOT);
+        String body;
+        if (cleaned.startsWith("#")) {
+            body = cleaned.substring(1);
+        } else if (cleaned.startsWith("tag:")) {
+            body = cleaned.substring(4);
+        } else {
+            return Optional.empty();
+        }
+        String normalized = body.contains(":") ? body : "minecraft:" + body;
+        //? if >=1.21.11 {
+        /*var id = net.minecraft.resources.Identifier.tryParse(normalized);*/
+        //?} else {
+        var id = net.minecraft.resources.ResourceLocation.tryParse(normalized);
+        //?}
+        if (id == null) {
+            return Optional.empty();
+        }
+        TagKey<Item> tag = TagKey.create(Registries.ITEM, id);
+        // Verify at least one item belongs to this tag so typos are caught on /npc quest set
+        if (BuiltInRegistries.ITEM.get(tag).isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(tag);
+    }
+
+    public static boolean isValidRequirement(String rawId) {
+        return isItemTag(rawId) ? resolveItemTag(rawId).isPresent() : resolveItem(rawId).isPresent();
+    }
+
+    public static String normalizeRequirementId(String rawId) {
+        String cleaned = NpcSkinLibrary.stripQuotes(rawId).toLowerCase(Locale.ROOT);
+        if (cleaned.startsWith("#")) {
+            String body = cleaned.substring(1);
+            return "#" + (body.contains(":") ? body : "minecraft:" + body);
+        }
+        if (cleaned.startsWith("tag:")) {
+            String body = cleaned.substring(4);
+            return "#" + (body.contains(":") ? body : "minecraft:" + body);
+        }
+        return normalizeItemId(cleaned);
+    }
+
     public static Optional<Item> resolveItem(String rawId) {
         String normalized = normalizeItemId(rawId);
         //? if >=1.21.11 {
@@ -221,6 +272,23 @@ public final class NpcQuestManager {
     }
 
     public static String getItemDisplayName(String itemId) {
+        if (isItemTag(itemId)) {
+            String body = itemId.startsWith("#") ? itemId.substring(1) : itemId.substring(4);
+            int colon = body.indexOf(':');
+            String path = colon >= 0 ? body.substring(colon + 1) : body;
+            String[] parts = path.replace('/', ' ').split("_");
+            StringBuilder pretty = new StringBuilder();
+            for (String p : parts) {
+                if (p.isEmpty()) {
+                    continue;
+                }
+                if (pretty.length() > 0) {
+                    pretty.append(' ');
+                }
+                pretty.append(Character.toUpperCase(p.charAt(0))).append(p.substring(1));
+            }
+            return pretty + " (any)";
+        }
         return resolveItem(itemId)
             .map(item -> new ItemStack(item).getHoverName().getString())
             .orElse(itemId);
@@ -252,8 +320,7 @@ public final class NpcQuestManager {
 
         // Case 2: In progress (accepted)
         if (state != null && STATUS_ACCEPTED.equals(state.status)) {
-            Optional<Item> needItem = resolveItem(quest.needItemId());
-            int have = needItem.map(item -> countItem(player.getInventory(), item)).orElse(0);
+            int have = countMatching(player.getInventory(), quest.needItemId());
 
             if (have >= quest.needCount()) {
                 MutableComponent btn = Component.literal("  [Complete Quest: Turn in " + quest.needCount() + "x " + needName + "]")
@@ -344,15 +411,13 @@ public final class NpcQuestManager {
             return;
         }
 
-        Optional<Item> needItemOpt = resolveItem(quest.needItemId());
         Optional<Item> rewardItemOpt = resolveItem(quest.rewardItemId());
-        if (needItemOpt.isEmpty() || rewardItemOpt.isEmpty()) {
+        if (!isValidRequirement(quest.needItemId()) || rewardItemOpt.isEmpty()) {
             NpcEvents.sendChat(player, Component.literal("Quest item configuration is invalid.").withStyle(ChatFormatting.RED));
             return;
         }
 
-        Item needItem = needItemOpt.get();
-        int have = countItem(player.getInventory(), needItem);
+        int have = countMatching(player.getInventory(), quest.needItemId());
         if (have < quest.needCount()) {
             String needName = getItemDisplayName(quest.needItemId());
             NpcEvents.sendChat(
@@ -363,8 +428,8 @@ public final class NpcQuestManager {
             return;
         }
 
-        // Take required items from inventory
-        removeItem(player.getInventory(), needItem, quest.needCount());
+        // Take required items (supports both exact items and #tags like #minecraft:wool)
+        removeMatching(player.getInventory(), quest.needItemId(), quest.needCount());
 
         // Grant reward items (splitting by maxStackSize and dropping overflow at player's feet)
         Item rewardItem = rewardItemOpt.get();
@@ -392,6 +457,47 @@ public final class NpcQuestManager {
             Component.literal("  ✓ Quest '" + quest.title() + "' completed! Received " + quest.rewardCount() + "x " + rewardName + ".")
                 .withStyle(ChatFormatting.GREEN)
         );
+    }
+
+    private static int countMatching(Inventory inv, String requirementId) {
+        if (isItemTag(requirementId)) {
+            Optional<TagKey<Item>> tagOpt = resolveItemTag(requirementId);
+            if (tagOpt.isEmpty()) {
+                return 0;
+            }
+            TagKey<Item> tag = tagOpt.get();
+            int total = 0;
+            for (int i = 0; i < inv.getContainerSize(); i++) {
+                ItemStack stack = inv.getItem(i);
+                if (!stack.isEmpty() && stack.is(tag)) {
+                    total += stack.getCount();
+                }
+            }
+            return total;
+        }
+        return resolveItem(requirementId).map(item -> countItem(inv, item)).orElse(0);
+    }
+
+    private static void removeMatching(Inventory inv, String requirementId, int amount) {
+        if (isItemTag(requirementId)) {
+            Optional<TagKey<Item>> tagOpt = resolveItemTag(requirementId);
+            if (tagOpt.isEmpty()) {
+                return;
+            }
+            TagKey<Item> tag = tagOpt.get();
+            int remaining = amount;
+            for (int i = 0; i < inv.getContainerSize() && remaining > 0; i++) {
+                ItemStack stack = inv.getItem(i);
+                if (!stack.isEmpty() && stack.is(tag)) {
+                    int take = Math.min(remaining, stack.getCount());
+                    stack.shrink(take);
+                    remaining -= take;
+                }
+            }
+            inv.setChanged();
+            return;
+        }
+        resolveItem(requirementId).ifPresent(item -> removeItem(inv, item, amount));
     }
 
     private static int countItem(Inventory inv, Item target) {
